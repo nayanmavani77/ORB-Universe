@@ -53,7 +53,9 @@ class LiveTrader:
         # the broker owns every enabled session's magic: it must recognise all
         # of its own positions, while each order carries its session's own tag
         magics = {s.magic for s in cfg.enabled_sessions()} or {cfg.strategy.magic}
-        self.broker = broker or MT5Broker(cfg.mt5, cfg.symbol, magics, self.log)
+        self.broker = broker or MT5Broker(
+            cfg.mt5, cfg.symbol, magics, self.log,
+            default_symbol=self._opening_symbol(cfg))
         # one strategy per enabled session, exactly as in the backtest — the
         # single-session case yields one engine and behaves as it always did
         # Tell the broker about every instrument BEFORE any session opens:
@@ -99,6 +101,40 @@ class LiveTrader:
         #: record of what a session did before the EA was running — see
         #: `_replay_session`.
         self._warmup_bars: list = []
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _opening_symbol(cfg) -> str:
+        """The terminal symbol the broker opens the connection on.
+
+        `MT5Broker` selects ONE symbol at connect and reads a fallback spec
+        from it, before any instrument has been registered. Section 7's
+        `mt5.symbol` is the historic single-symbol default, and once
+        `instruments:` exists it is a hand-maintained duplicate of what that
+        block already says — so when it names a symbol the terminal does not
+        have, the whole run dies at connect on a symbol no session would ever
+        trade. Taking it from the instruments removes that failure mode.
+
+        Preference order: the instrument of the first ENABLED session, then
+        the first declared instrument, then `mt5.symbol` — which is still the
+        answer when no instruments are declared at all, so the
+        single-instrument shape is untouched.
+
+        This decides only which symbol the connection opens on. It changes
+        nothing about what trades: every instrument is registered immediately
+        afterwards with its own terminal symbol and its own contract details
+        read from MT5.
+        """
+        if not getattr(cfg, "instruments", None):
+            return cfg.mt5.symbol
+        for session in cfg.enabled_sessions():
+            inst = cfg.instruments.get(getattr(session, "instrument", "") or "")
+            if inst is not None and inst.mt5:
+                return inst.mt5
+        for inst in cfg.instruments.values():
+            if inst.mt5:
+                return inst.mt5
+        return cfg.mt5.symbol
 
     # convenience
     @property

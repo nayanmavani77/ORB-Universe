@@ -716,7 +716,8 @@ class MT5Broker(Broker):
     TP applied afterwards from the real fill price via PositionModify.
     """
 
-    def __init__(self, mt5_cfg, spec: SymbolSpec, magic, logger=None):
+    def __init__(self, mt5_cfg, spec: SymbolSpec, magic, logger=None,
+                 default_symbol: str = ""):
         try:
             import MetaTrader5 as mt5  # noqa: N813
         except ImportError as exc:  # pragma: no cover
@@ -740,7 +741,11 @@ class MT5Broker(Broker):
             self.magics = {int(magic)}
         self.magic = min(self.magics)
         self.log = logger
-        self.symbol = mt5_cfg.symbol
+        # The symbol the terminal is opened on. `default_symbol` lets the
+        # caller name it from the instruments it is about to register, so the
+        # run cannot die at connect on a symbol no session ever trades; blank
+        # keeps the historic behaviour of reading `mt5.symbol` from the config.
+        self.symbol = default_symbol or mt5_cfg.symbol
         # instrument key -> the symbol in the terminal, and its spec. Empty
         # means the single-instrument shape: everything answers for
         # `mt5_cfg.symbol` exactly as it always did.
