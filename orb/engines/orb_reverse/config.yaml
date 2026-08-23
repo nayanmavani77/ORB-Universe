@@ -109,7 +109,7 @@ instruments:
 
   es:
     signal: "ES.FUT"              # CME E-mini S&P 500
-    mt5:    "US500m"
+    mt5:    "SP500.r"             # the symbol in your terminal — where it trades
     value_per_point: 1.0          # this broker's CFD is $1/point, NOT the
                                   # CME contract's $50 — see the note below
     data:   ["data/es_1m.parquet"]
@@ -119,7 +119,7 @@ instruments:
 
   nq:
     signal: "NQ.FUT"              # CME E-mini Nasdaq 100
-    mt5:    "USTECm"
+    mt5:    "NAS100.r"
     value_per_point: 1.0          # again the broker's CFD, not NQ's $20
     data:   ["data/nq_1m.parquet"]
     volume_min:  0.05
