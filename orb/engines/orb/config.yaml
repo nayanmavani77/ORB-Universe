@@ -204,7 +204,7 @@ sessions:
       gc:
         enabled: false
 
-        lots: 1.0                 # ~$1,510 risk on a typical stop
+        lots:  0.01                # ~$1,510 risk on a typical stop
         magic: 20260803 
         risk_reward: 2.0
         signal_timeframe: "M5"
@@ -220,7 +220,7 @@ sessions:
         max_trades_per_session: 1
       nq:
         enabled: true            # ON once data/nq_1m.parquet exists
-        lots: 11.00               # ~$1,510 risk, to match gold
+        lots: 0.10               # ~$1,510 risk, to match gold
         magic: 20260805
         risk_reward: 1.5
         sl_mode:  mid_range
@@ -266,7 +266,7 @@ sessions:
     instruments:
       gc:
         enabled: true
-        lots: 1.0
+        lots: 0.01
         magic: 20260801
         risk_reward: 2.0
         sl_mode: mid_range
@@ -279,7 +279,7 @@ sessions:
         magic: 20260822
       nq:
         enabled: true
-        lots: 11.00
+        lots: 0.1
         magic: 20260823
         risk_reward: 2.5
         sl_mode: mid_range
@@ -655,7 +655,7 @@ backtest:
 #  MetaTrader 5  (live execution only — ignored by the backtester)
 # ===========================================================================
 mt5:
-  symbol: "GC"                    # the symbol name inside your MT5 terminal
+  symbol: "XAUUSDm"                    # the symbol name inside your MT5 terminal
 
   # --- CREDENTIALS ---------------------------------------------------------
   # Your MT5 login, password and server are NOT in this file. They live in
