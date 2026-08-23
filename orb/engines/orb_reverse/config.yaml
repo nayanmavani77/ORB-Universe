@@ -100,7 +100,7 @@ instruments:
 
   gc:
     signal: "GC.FUT"              # CME gold futures — where the signal comes from
-    mt5:    "XAUUSDm"             # the symbol in your terminal — where it trades
+    mt5:    "XAUUSD"             # the symbol in your terminal — where it trades
     value_per_point: 100.0        # 1 lot = 100 oz, so $100 per $1 move
     data:   ["data/gc_1m_merged.parquet"]
     volume_min:  0.01
@@ -620,7 +620,7 @@ backtest:
 #  MetaTrader 5  (live execution only — ignored by the backtester)
 # ===========================================================================
 mt5:
-  symbol: "XAUUSDm"                    # the symbol name inside your MT5 terminal
+  symbol: "XAUUSD"                    # the symbol name inside your MT5 terminal
 
   # --- CREDENTIALS ---------------------------------------------------------
   # Your MT5 login, password and server are NOT in this file. They live in

@@ -100,7 +100,7 @@ instruments:
 
   gc:
     signal: "GC.FUT"              # CME gold futures — where the signal comes from
-    mt5:    "XAUUSDm"             # the symbol in your terminal — where it trades
+    mt5:    "XAUUSD"             # the symbol in your terminal — where it trades
     value_per_point: 100.0        # 1 lot = 100 oz, so $100 per $1 move
     data:   ["data/gc_1m_merged.parquet"]
     volume_min:  0.01
@@ -109,7 +109,7 @@ instruments:
 
   es:
     signal: "ES.FUT"              # CME E-mini S&P 500
-    mt5:    "US500m"
+    mt5:    "SP500.r"
     value_per_point: 1.0          # this broker's CFD is $1/point, NOT the
                                   # CME contract's $50 — see the note below
     data:   ["data/es_1m.parquet"]
@@ -119,7 +119,7 @@ instruments:
 
   nq:
     signal: "NQ.FUT"              # CME E-mini Nasdaq 100
-    mt5:    "USTECm"
+    mt5:    "NAS100.r"
     value_per_point: 1.0          # again the broker's CFD, not NQ's $20
     data:   ["data/nq_1m.parquet"]
     volume_min:  0.05
@@ -655,7 +655,7 @@ backtest:
 #  MetaTrader 5  (live execution only — ignored by the backtester)
 # ===========================================================================
 mt5:
-  symbol: "XAUUSDm"                    # the symbol name inside your MT5 terminal
+  symbol: "XAUUSD"                    # the symbol name inside your MT5 terminal
 
   # --- CREDENTIALS ---------------------------------------------------------
   # Your MT5 login, password and server are NOT in this file. They live in
