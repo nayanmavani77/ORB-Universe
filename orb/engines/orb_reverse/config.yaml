@@ -173,13 +173,14 @@ sessions:
     range_start: "03:00"          # London open
     range_end:   "03:15"          # 15-minute opening range
     stop_time:   "09:30"          # flat when New York opens
-    signal_timeframe: "M15"
-    risk_reward: 2.0
+    signal_timeframe: "M5"
+    risk_reward: 1.0
+    news_mode: "off"                # skip news days in this session
     # 1=R  2=RR  3=RRR  0=unlimited. A SESSION setting, not an engine option —
     # the core enforces it, so it belongs here where the core reads it.
-    max_trades_per_session: 3
+    max_trades_per_session: 0
     engine_options:
-      sl_range_mult: 0.75         # stop = 0.75 x the opening range
+      sl_range_mult: 2         # stop = 0.75 x the opening range
       direction: reverse          # reverse (fade) | forward (control arm)
       sl_anchor: range            # range | mirror
       order_tag: "REV"
@@ -188,9 +189,10 @@ sessions:
         enabled: true
         lots: 1.0
         magic: 20260901
-        risk_reward: 2.0
-        signal_timeframe: "M15"
-        max_trades_per_session: 3
+        risk_reward: 1.0
+        signal_timeframe: "M5"
+        max_trades_per_session: 2
+        news_mode: "off" 
       es:
         enabled: false            # ON once data/es_1m.parquet exists
         lots: 39.48
@@ -427,7 +429,7 @@ defaults:
 news:
 
   core_cpi_mm:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-13
       2026-02-13
@@ -439,7 +441,7 @@ news:
       2026-08-12
 
   unemployment_rate:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-09
       2026-02-11
@@ -451,7 +453,7 @@ news:
       2026-08-07
 
   non_farm_employment_change:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-09
       2026-02-11
@@ -463,7 +465,7 @@ news:
       2026-08-07
 
   ism_manufacturing_pmi:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-05
       2026-02-02
@@ -475,7 +477,7 @@ news:
       2026-08-03
 
   core_pce_price_index_mm:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-22
       2026-02-20
@@ -487,7 +489,7 @@ news:
       2026-07-30
 
   federal_funds_rate:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-28
       2026-03-18
@@ -496,7 +498,7 @@ news:
       2026-07-29
 
   core_ppi_mm:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-14
       2026-01-30
@@ -509,7 +511,7 @@ news:
       2026-08-13
 
   ism_services_pmi:
-    mode: "off"
+    mode: "on"
     dates: |
       2026-01-07
       2026-02-04
@@ -523,7 +525,7 @@ news:
 # An extra un-categorised bucket. Behaves exactly like a ninth category:
 # put any dates here and set news_trading to on / off / only.
 news_days: ""
-news_trading: "off"
+news_trading: "on"
 
 # ===========================================================================
 # 5  INSTRUMENT
