@@ -1028,15 +1028,25 @@ class MT5Broker(Broker):
         if result.retcode != mt5.TRADE_RETCODE_DONE:
             return False, None, f"{result.retcode} {result.comment}"
 
-        pos = self._find_position(result.order)
+        pos = self._find_position(result.order, instrument, magic)
         if pos is None:
             return True, None, "position opened but could not be selected"
         return True, pos, ""
 
-    def _find_position(self, order_ticket: int) -> Optional[Position]:
+    def _find_position(self, order_ticket: int, instrument: str = "",
+                       magic: Optional[int] = None) -> Optional[Position]:
         """MQL5 FindMyPosition(): hedging -> ticket == order ticket,
-        netting -> newest position of ours."""
-        mine = self._my_positions()
+        netting -> newest position of ours.
+
+        Scoped to the instrument the order was sent on, and to the session that
+        sent it. `positions_get` is queried BY SYMBOL, so an unscoped lookup
+        asks the terminal for the default symbol's positions and finds nothing
+        when the order went to any other one — the position opens, the lookup
+        returns None, and the TP is never applied to a live trade. The magic
+        narrows the netting fallback too: "newest position of ours" must mean
+        newest of THIS session's, now that two sessions can hold one symbol.
+        """
+        mine = self._my_positions(instrument, magic)
         chosen = None
         for p in mine:
             if p.ticket == order_ticket:
@@ -1056,13 +1066,20 @@ class MT5Broker(Broker):
                 chosen.time, tz=timezone.utc).replace(tzinfo=None),
             sl=chosen.sl, tp=chosen.tp,
             comment=chosen.comment, magic=chosen.magic,
+            # which instrument this is, so `modify` can address the right
+            # symbol later instead of the run's default one
+            instrument=instrument or "",
         )
 
     def modify(self, position: Position, sl: float, tp: float):
         mt5 = self.mt5
         request = {
             "action": mt5.TRADE_ACTION_SLTP,
-            "symbol": self.symbol,
+            # the POSITION's symbol, not the run's default one: this call sets
+            # the TP and later moves the stop to break-even, and naming gold
+            # while modifying an index ticket is a request the server has every
+            # right to refuse
+            "symbol": self.symbol_for(getattr(position, "instrument", "") or ""),
             "position": int(position.ticket),
             "sl": float(sl),
             "tp": float(tp),
