@@ -520,6 +520,7 @@ orb:
 | `--min-trades N` | eligibility floor in the fit window (default `5`) |
 | `--top-k K` | trade the best K together; above 1 the account holds K positions |
 | `--no-baseline` | skip the control run of your config's own settings |
+| `--no-report` | skip the HTML report |
 | `-p NAME=V1,V2` | override one setting from `optimize.yaml` |
 | `--dry-run` | print the windows and the grid size, then stop |
 
@@ -558,9 +559,26 @@ market — that is a setting worth fixing in `config.yaml`. One that lands
 somewhere new every window is describing the noise in its fit window, and the
 fact that it "optimised" to a value means nothing.
 
-Results land in `backtest\<engine>\walk_forward\_summary\`: `windows.csv`,
-`oos_trades.csv`, `oos_equity.csv` (the only equity curve here you could have
-earned) and `chosen_settings.csv`.
+### The HTML report
+
+Every run writes `report.html` beside the CSVs — self-contained, no assets,
+nothing fetched. `--no-report` skips it. It carries:
+
+* **the walk against its controls** as one table, and a written verdict that
+  says plainly whether it beat your existing config and by how much — including
+  when it did not;
+* **the out-of-sample equity curve**, with the underwater drawdown beneath it.
+  The only curve in this project anyone could actually have earned;
+* **window by window** — a bar per window, then the table: dates, what was
+  chosen, what it made in the fit window, what it made out of sample;
+* **what was chosen, and how often** — each setting marked SETTLED (one value
+  every window: describing the market) or MOVED (a new value each time:
+  describing the noise in its own fit window);
+* **every out-of-sample trade**.
+
+Results land in `backtest\<engine>\walk_forward\`: `report.html`, and in
+`_summary\`: `windows.csv`, `oos_trades.csv`, `oos_equity.csv` and
+`chosen_settings.csv`.
 
 ### Cost
 

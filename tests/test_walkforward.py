@@ -361,5 +361,104 @@ check("which is more trades than picking one",
 
 
 # ==========================================================================
+print("\n--- H. the HTML report -----------------------------------------------")
+
+import os                                                     # noqa: E402
+import re                                                     # noqa: E402
+import tempfile                                               # noqa: E402
+from html.parser import HTMLParser                            # noqa: E402
+
+from orb import wfreport                                      # noqa: E402
+
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+        "meta", "param", "source", "track", "wbr", "rect", "line", "text",
+        "path", "circle", "polyline", "polygon", "stop"}
+
+
+class _Balance(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack, self.bad = [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in VOID:
+            return
+        if self.stack and self.stack[-1] == tag:
+            self.stack.pop()
+        else:
+            self.bad.append(tag)
+
+
+def wf_page(res, ctrl, **over):
+    kwargs = dict(engine="orb", config_path="orb/engines/orb/config.yaml",
+                  period=("2026-01-05", "2026-03-01"), instruments=["gc"],
+                  selection={"tag": ["early", "late"]}, result=res,
+                  controls=ctrl, fit="2w", step="2w", select="net_profit",
+                  min_trades=1, combinations=2, initial_balance=BALANCE,
+                  currency="USD")
+    kwargs.update(over)
+    return wfreport.build_html(**kwargs)
+
+
+beaten = wf.slice_metrics(book["early"][:6], BALANCE)     # a weak control
+strong = wf.slice_metrics(book["late"], BALANCE)          # a strong one
+CONTROLS = [("YOUR CONFIG", beaten, "the settings your config already has"),
+            ("AVERAGE OF ALL", beaten, "picking from the grid at random"),
+            ("BEST IN HINDSIGHT", strong, "chosen by looking at the answer")]
+
+doc = wf_page(result, CONTROLS)
+q = _Balance()
+q.feed(doc)
+check("every tag the report opens, it closes", (q.bad, q.stack), ([], []))
+check("it is one self-contained file — no asset it could fail to find",
+      re.findall(r'(?:src|href)="(?!#)([^"]+)"', doc), [])
+check("no NaN or None reaches a cell",
+      len(re.findall(r">\s*(?:nan|None|NaN)\s*<", doc)), 0)
+for want in ("WALK FORWARD", "YOUR CONFIG", "BEST IN HINDSIGHT",
+             "out-of-sample equity curve", "Window by window",
+             "What was chosen", "Every out-of-sample trade"):
+    check(f"the page says {want!r}", want in doc, True)
+check("the equity curve is drawn, not described", "<svg" in doc, True)
+check("every window appears in the table",
+      all(s.window.label in doc for s in result.traded), True)
+
+# The verdict is the point of the page, so it has to say the right thing in
+# both directions rather than only reading well when the walk wins.
+check("when it beats the config, it says so",
+      "beat your existing settings" in doc, True)
+unbeatable = wf.slice_metrics(fake(half + rest, 500.0), BALANCE)
+losing = wf_page(result, [("YOUR CONFIG", unbeatable,
+                           "the settings your config already has")])
+check("when it does not, it says THAT — the tool is not here to flatter",
+      "did NOT beat your existing settings" in losing, True)
+check("and says what that means", "not earning its keep" in losing, True)
+
+# A setting VALUE comes from a config file, and a config file is a text file.
+nasty = wf.walk(["early"], book, wins2, initial_balance=BALANCE, min_trades=1,
+                params_by_name={"early": {"tag": "<script>x</script>"}})
+doc_nasty = wf_page(nasty, CONTROLS, config_path="<b>c</b>")
+check("a value that looks like markup is escaped, not rendered",
+      "<script>x</script>" in doc_nasty, False)
+check("but it is still shown, escaped", "&lt;script&gt;" in doc_nasty, True)
+
+empty = wf.WalkResult(steps=[], trades=[],
+                      metrics=wf.slice_metrics([], BALANCE))
+check("a walk that never traded still renders a page",
+      "<html" in wf_page(empty, []), True)
+
+path = wfreport.write_report(
+    os.path.join(tempfile.mkdtemp(prefix="orb_wf_"), "report.html"),
+    engine="orb", config_path="c.yaml", period=("a", "b"), instruments=[],
+    selection={"tag": ["early"]}, result=result, controls=CONTROLS,
+    fit="2w", step="2w", select="net_profit", initial_balance=BALANCE,
+    currency="USD")
+check("the report can be written to disk", os.path.exists(path), True)
+
+
+# ==========================================================================
 print(f"\n{'=' * 60}\n  {PASS} passed, {FAIL} failed\n{'=' * 60}")
 raise SystemExit(1 if FAIL else 0)

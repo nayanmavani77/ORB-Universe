@@ -186,25 +186,45 @@ def slice_metrics(trades: Sequence, initial_balance: float) -> Dict[str, Any]:
     would report a different drawdown depending on how well the months before
     it went, which is not a property of the window.
     """
-    import copy
-
     from .optimize import empty_metrics, metrics
     if not trades:
         row = empty_metrics()
         row["final_balance"] = float(initial_balance)
         return row
+    return metrics(as_result(trades, initial_balance))
 
+
+def rebase(trades: Sequence, initial_balance: float) -> List:
+    """The same trades with `balance_after` counted from `initial_balance`.
+
+    Copies rather than mutates: the caller's record is the FULL run's, and
+    several windows read it.
+    """
+    import copy
     balance = float(initial_balance)
-    rebased = []
+    out = []
     for trade in trades:
         clone = copy.copy(trade)
         balance += clone.net_profit
         clone.balance_after = balance
-        rebased.append(clone)
-    return metrics(_Slice(trades=rebased, initial_balance=float(initial_balance),
-                          final_balance=balance,
-                          first_bar=rebased[0].entry_time,
-                          last_bar=rebased[-1].exit_time))
+        out.append(clone)
+    return out
+
+
+def as_result(trades: Sequence, initial_balance: float) -> "_Slice":
+    """A slice of a trade record, shaped like a backtest result.
+
+    Enough of one for `compute_stats` and `equity_series`, so the statistics
+    and the equity chart of a window come from the same functions a full
+    backtest's do.
+    """
+    rebased = rebase(trades, initial_balance)
+    return _Slice(
+        trades=rebased, initial_balance=float(initial_balance),
+        final_balance=(rebased[-1].balance_after if rebased
+                       else float(initial_balance)),
+        first_bar=rebased[0].entry_time if rebased else None,
+        last_bar=rebased[-1].exit_time if rebased else None)
 
 
 @dataclass

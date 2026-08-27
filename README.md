@@ -719,6 +719,11 @@ market, and belongs in `config.yaml`. One that lands somewhere new every window
 is describing the noise in its own fit window, and the fact that it "optimised"
 to a value means nothing.
 
+It writes its own **`report.html`** too: the walk against its three controls
+with a verdict in words, the out-of-sample equity curve, the window-by-window
+record, and each setting marked SETTLED or MOVED depending on whether it kept
+choosing the same value.
+
 It is cheap for what it is: each combination runs **once** over the whole
 history and every window is a slice of its trades, so twenty windows over a
 hundred combinations costs a hundred backtests rather than two thousand. That

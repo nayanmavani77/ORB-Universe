@@ -55,6 +55,7 @@ import pandas as pd                                              # noqa: E402
 
 from orb import optimize as opt                                  # noqa: E402
 from orb import walkforward as wf                                # noqa: E402
+from orb import wfreport                                         # noqa: E402
 from orb.backtest import run_backtest                            # noqa: E402
 from orb.logger import RbeaLogger                                # noqa: E402
 from orb.outputs import sweep_dir                                # noqa: E402
@@ -144,7 +145,7 @@ def print_headline(result, controls, top_k: int = 1) -> None:
     print(RULE)
     print(f"  {'WALK FORWARD':<18} {metric_line(result.metrics)}")
     print("\n  the controls it has to beat")
-    for label, row in controls:
+    for label, row, _note in controls:
         print(f"  {label:<18} {metric_line(row)}")
     if top_k > 1:
         # Otherwise the comparison flatters the walk: K combinations book
@@ -247,6 +248,8 @@ def main() -> int:
                         "account holds K positions at once")
     g.add_argument("--no-baseline", action="store_true",
                    help="skip the control run of your config's own settings")
+    g.add_argument("--no-report", action="store_true",
+                   help="skip the HTML report")
 
     g = p.add_argument_group("period and data")
     g.add_argument("--start", default=None)
@@ -419,24 +422,30 @@ def main() -> int:
 
     # --- the controls, measured over the SAME out-of-sample span ----------
     oos_start, oos_end = wins[0].test_start, wins[-1].test_end
+    # Each control carries a note saying what it IS, because a column of
+    # numbers with a shouty label is exactly how "best in hindsight" gets
+    # quoted later as though someone could have earned it.
     controls = []
     if not a.no_baseline and "BASE" in trades_by_name:
         controls.append(("YOUR CONFIG", wf.slice_metrics(
             wf.slice_trades(trades_by_name["BASE"], oos_start, oos_end),
-            balance)))
+            balance), "the settings your config already has"))
     per_name = {n: wf.slice_metrics(
         wf.slice_trades(trades_by_name.get(n, []), oos_start, oos_end), balance)
         for n in names}
+    best_name = ""
     if per_name:
         average = {c: (sum(float(per_name[n][c] or 0) for n in names)
                        / len(names))
                    for c, _ in opt.METRICS}
-        controls.append(("AVERAGE OF ALL", average))
+        controls.append(("AVERAGE OF ALL", average,
+                         "picking from the grid at random"))
         # The number a plain optimisation would have reported: the single best
         # combination over the whole span, chosen WITH hindsight. It is not
         # achievable — that is the point of printing it next to the walk.
         best_name = wf.rank(names, per_name, a.select)[0]
-        controls.append(("BEST IN HINDSIGHT", per_name[best_name]))
+        controls.append(("BEST IN HINDSIGHT", per_name[best_name],
+                         f"{best_name} — chosen by looking at the answer"))
 
     print_headline(result, controls, a.top_k)
     print_windows(result)
@@ -500,9 +509,21 @@ def main() -> int:
             "selection": {k: [specs[k].show(v) for v in vals]
                           for k, vals in selection.items()},
             "walk_forward": result.metrics,
-            "controls": {label: row for label, row in controls},
+            "controls": {label: row for label, row, _n in controls},
             "runner": "orb.backtest.run_backtest, sliced by orb/walkforward.py",
         }, fh, indent=2, default=str)
+
+    if not a.no_report:
+        report = wfreport.write_report(
+            os.path.join(out, "report.html"),
+            engine=a.engine, config_path=_rel(rc.path), period=(start, end),
+            instruments=instruments, selection=selection, result=result,
+            controls=controls, fit=a.fit, step=a.step, select=a.select,
+            anchored=bool(a.anchored), min_trades=a.min_trades,
+            top_k=a.top_k, combinations=len(grid),
+            initial_balance=balance, currency=rc.app.symbol.currency,
+            bars=n_bars, specs=specs)
+        print(f"\n  REPORT  {_rel(report)}")
 
     print(f"\n  Wrote {os.path.join(_rel(summary), 'windows.csv')}, "
           f"oos_trades.csv, oos_equity.csv and chosen_settings.csv")
