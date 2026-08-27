@@ -724,12 +724,21 @@ def _table(df: pd.DataFrame, money_cols=(), pct_cols=(), index_name="") -> str:
             f"<tbody>{''.join(rows)}</tbody></table>")
 
 
-def _trade_table(df: pd.DataFrame, limit: int = 1000) -> str:
+def _trade_table(df: pd.DataFrame, limit: int = 1000, lead=()) -> str:
+    """The trade list.
+
+    `lead` names extra columns to put FIRST, before the trade's own fields.
+    A single backtest has nothing to put there — every trade came from one
+    configuration, and repeating it on 400 rows would be noise. A walk-forward
+    does: its trades were taken by DIFFERENT settings, chosen window by window,
+    and a row that does not say which is a row that cannot be checked.
+    """
     if df.empty:
         return "<p class='muted'>No trades.</p>"
-    cols = ["#", "direction", "lots", "entry_time", "entry_price", "sl", "tp",
-            "exit_time", "exit_price", "exit_reason", "r_multiple",
-            "net_profit", "balance_after"]
+    lead = [c for c in lead if c in df.columns]
+    cols = lead + ["#", "direction", "lots", "entry_time", "entry_price", "sl",
+                   "tp", "exit_time", "exit_price", "exit_reason", "r_multiple",
+                   "net_profit", "balance_after"]
     d = df[cols].head(limit).copy()
     d["entry_time"] = pd.to_datetime(d["entry_time"]).dt.strftime("%Y-%m-%d %H:%M")
     d["exit_time"] = pd.to_datetime(d["exit_time"]).dt.strftime("%Y-%m-%d %H:%M")

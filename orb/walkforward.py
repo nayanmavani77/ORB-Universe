@@ -251,6 +251,11 @@ class Step:
     fit: Dict[str, Any] = field(default_factory=dict)
     test: Dict[str, Any] = field(default_factory=dict)
     trades: List = field(default_factory=list)
+    #: which pick each of `trades` came from, in the same order. With one pick
+    #: per window that is the same name repeated; with `top_k` above 1 it is
+    #: the only record of WHICH of the chosen combinations took a given trade,
+    #: and a trade that cannot name its settings cannot be checked.
+    sources: List[str] = field(default_factory=list)
     #: why nothing was chosen, when nothing was
     skipped: str = ""
 
@@ -261,6 +266,9 @@ class WalkResult:
     #: every out-of-sample trade, in order — the walk-forward account
     trades: List = field(default_factory=list)
     metrics: Dict[str, Any] = field(default_factory=dict)
+    #: run name -> the settings it stands for, so a trade can be traced back to
+    #: the settings that took it
+    params_by_name: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     @property
     def traded(self) -> List[Step]:
@@ -303,8 +311,8 @@ def walk(names: Sequence[str], trades_by_name: Dict[str, List],
     K positions can be open at once, so the equity curve assumes each has its
     own slot. At the default of 1 there is nothing to assume.
     """
-    params_by_name = params_by_name or {}
-    result = WalkResult()
+    params_by_name = dict(params_by_name or {})
+    result = WalkResult(params_by_name=params_by_name)
     for window in wins:
         fit_rows = {
             n: slice_metrics(slice_trades(trades_by_name.get(n, []),
@@ -325,24 +333,28 @@ def walk(names: Sequence[str], trades_by_name: Dict[str, List],
         step.params = dict(params_by_name.get(step.picks[0], {}))
 
         def taken(start, end) -> List:
+            """(trade, the pick it came from) for one window, in time order."""
             out: List = []
             for name in step.picks:
-                out.extend(slice_trades(trades_by_name.get(name, []),
+                out.extend((t, name) for t in
+                           slice_trades(trades_by_name.get(name, []),
                                         start, end))
-            out.sort(key=lambda t: (t.exit_time, t.entry_time))
+            out.sort(key=lambda p: (p[0].exit_time, p[0].entry_time))
             return out
 
         # The fit figure covers the same picks the test figure does. With
         # `top_k` above 1 it would otherwise report ONE combination's fit
         # against K combinations' result, and the window would look as though
         # its choice had doubled its money.
-        step.fit = slice_metrics(taken(window.fit_start, window.fit_end),
-                                 initial_balance)
+        step.fit = slice_metrics(
+            [t for t, _n in taken(window.fit_start, window.fit_end)],
+            initial_balance)
         chosen = taken(window.test_start, window.test_end)
-        step.trades = chosen
-        step.test = slice_metrics(chosen, initial_balance)
+        step.trades = [t for t, _n in chosen]
+        step.sources = [n for _t, n in chosen]
+        step.test = slice_metrics(step.trades, initial_balance)
         result.steps.append(step)
-        result.trades.extend(chosen)
+        result.trades.extend(step.trades)
 
     result.trades.sort(key=lambda t: (t.exit_time, t.entry_time))
     result.metrics = slice_metrics(result.trades, initial_balance)

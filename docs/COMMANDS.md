@@ -574,7 +574,11 @@ nothing fetched. `--no-report` skips it. It carries:
 * **what was chosen, and how often** — each setting marked SETTLED (one value
   every window: describing the market) or MOVED (a new value each time:
   describing the noise in its own fit window);
-* **every out-of-sample trade**.
+* **every out-of-sample trade**, each row leading with the window it fell in
+  and the settings that took it — they are not the same settings all the way
+  down, so a trade list without them could not be checked. The same columns are
+  in `oos_trades.csv`, prefixed `set_` (`set_risk_reward`, `set_breakeven`), so
+  the file can be pivoted on them.
 
 Results land in `backtest\<engine>\walk_forward\`: `report.html`, and in
 `_summary\`: `windows.csv`, `oos_trades.csv`, `oos_equity.csv` and

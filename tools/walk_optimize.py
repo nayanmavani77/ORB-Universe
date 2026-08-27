@@ -483,7 +483,9 @@ def main() -> int:
         rows.append(row)
     pd.DataFrame(rows).to_csv(os.path.join(summary, "windows.csv"), index=False)
 
-    oos = trades_dataframe(result.trades)
+    # The same frame the report renders: every trade with the window it fell
+    # in and the settings that took it, so the CSV can be pivoted on them.
+    oos, _lead = wfreport.oos_trades(result, balance)
     if not oos.empty:
         oos.to_csv(os.path.join(summary, "oos_trades.csv"), index=False)
         equity = oos[["exit_time", "net_profit"]].copy()

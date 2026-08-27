@@ -163,6 +163,60 @@ def _windows_chart(result, cur: str) -> str:
     return _hbar_table(frame, cur)
 
 
+def oos_trades(result, initial_balance: float):
+    """Every out-of-sample trade, each carrying the settings that took it.
+
+    Returns `(frame, setting columns)`. A walk-forward's trades were taken by
+    DIFFERENT configurations — that is the whole point of it — so a trade list
+    without the settings beside each row cannot be checked against anything,
+    and cannot be grouped by the thing the reader actually wants to group by.
+
+    Balances are rebased across the whole record, in the same order
+    `WalkResult.trades` holds, so the last row's `balance_after` is the
+    headline figure and not a number from some other account.
+    """
+    from .report import trades_dataframe
+    pairs = []
+    for step in result.traded:
+        for trade, source in zip(step.trades, step.sources or
+                                 [step.picks[0]] * len(step.trades)):
+            pairs.append((trade, step, source))
+    pairs.sort(key=lambda p: (p[0].exit_time, p[0].entry_time))
+    if not pairs:
+        return pd.DataFrame(), []
+
+    frame = trades_dataframe(
+        wf.rebase([t for t, _s, _n in pairs], initial_balance))
+    keys, seen = [], set()
+    for _t, step, _n in pairs:
+        for key in step.params:
+            if key not in seen:
+                seen.add(key)
+                keys.append(key)
+
+    frame.insert(1, "window", [s.window.index for _t, s, _n in pairs])
+    at = 2
+    lead = ["window"]
+    for key in keys:
+        # `set_` prefixed, and not only to avoid colliding with a trade field
+        # of the same name. `breakeven` means two different things here: the
+        # SETTING (a trigger in R, or off) and the FACT (did this trade's stop
+        # actually move to the entry). Both belong on the row, and merging
+        # them into one column would be a quiet lie.
+        column = "set_" + key.replace("opt.", "")
+        # `params_by_name` first: with `top_k` above 1 a trade may come from a
+        # pick that is not the one the window is labelled with.
+        frame.insert(at, column,
+                     [str(result.params_by_name.get(n, s.params).get(key, ""))
+                      for _t, s, n in pairs])
+        lead.append(column)
+        at += 1
+    if any(len(s.picks) > 1 for _t, s, _n in pairs):
+        frame.insert(at, "run", [n for _t, _s, n in pairs])
+        lead.append("run")
+    return frame, lead
+
+
 def _stability(result) -> str:
     """How often each setting landed on each value."""
     table = wf.stability(result.steps)
@@ -236,11 +290,7 @@ def build_html(*, engine: str, config_path: str, period, instruments,
         for k, v in selection.items())
 
     inst = ", ".join(instruments) if instruments else ""
-    trades_df = pd.DataFrame()
-    if result.trades:
-        from .report import trades_dataframe
-        trades_df = trades_dataframe(
-            wf.rebase(result.trades, initial_balance))
+    trades_df, trade_lead = oos_trades(result, initial_balance)
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -304,9 +354,11 @@ td .m{{color:var(--muted);font-size:11px}}
         + "</p>")}
 
 {_panel("Every out-of-sample trade",
-        "the walk-forward account, trade by trade",
-        _trade_table(trades_df, limit=MAX_TRADES) if not trades_df.empty
-        else '<p class="muted">No trades.</p>')}
+        "the walk-forward account, trade by trade — each row carries the "
+        "window it fell in and the settings that took it, because they are "
+        "not the same settings all the way down",
+        _trade_table(trades_df, limit=MAX_TRADES, lead=trade_lead)
+        if not trades_df.empty else '<p class="muted">No trades.</p>')}
 
 <p class="note">Produced by <code>tools/walk_optimize.py</code>. Each
 combination was run once over the whole period and every window is a slice of

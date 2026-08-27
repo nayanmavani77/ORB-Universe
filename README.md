@@ -721,8 +721,9 @@ to a value means nothing.
 
 It writes its own **`report.html`** too: the walk against its three controls
 with a verdict in words, the out-of-sample equity curve, the window-by-window
-record, and each setting marked SETTLED or MOVED depending on whether it kept
-choosing the same value.
+record, each setting marked SETTLED or MOVED depending on whether it kept
+choosing the same value, and every out-of-sample trade with the settings that
+took it beside it — they change from window to window, which is the point.
 
 It is cheap for what it is: each combination runs **once** over the whole
 history and every window is a slice of its trades, so twenty windows over a

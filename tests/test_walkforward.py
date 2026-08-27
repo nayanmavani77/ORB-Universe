@@ -445,6 +445,53 @@ check("a value that looks like markup is escaped, not rendered",
       "<script>x</script>" in doc_nasty, False)
 check("but it is still shown, escaped", "&lt;script&gt;" in doc_nasty, True)
 
+# --- the trades carry the settings that took them ---------------------
+# A walk-forward's trades were taken by DIFFERENT configurations, window by
+# window. A trade list that does not say which is a list nobody can check.
+frame, lead = wfreport.oos_trades(result, BALANCE)
+check("one row per out-of-sample trade", len(frame), len(result.trades))
+check("every row says which window it fell in", "window" in frame.columns, True)
+check("and carries the setting that took it", "set_tag" in frame.columns, True)
+check("the settings columns lead the table", lead[:2], ["window", "set_tag"])
+check("each trade gets the settings of ITS window, not the last one's",
+      sorted(frame.groupby("window")["set_tag"].nunique().unique()), [1])
+check("and those match what the walk chose",
+      [frame[frame.window == s.window.index]["set_tag"].iloc[0]
+       for s in result.traded if s.trades],
+      [s.params["tag"] for s in result.traded if s.trades])
+check("balances run continuously through the whole record",
+      round(float(frame["balance_after"].iloc[-1]), 6),
+      round(BALANCE + float(frame["net_profit"].sum()), 6))
+check("and end where the headline says they do",
+      round(float(frame["balance_after"].iloc[-1]), 6),
+      round(float(result.metrics["final_balance"]), 6))
+
+# `breakeven` is a setting AND a fact about a trade. Both belong on the row.
+collide = wf.walk(["early", "late"], book, wins2, initial_balance=BALANCE,
+                  min_trades=1,
+                  params_by_name={"early": {"breakeven": "off"},
+                                  "late": {"breakeven": "1R"}})
+cframe, _clead = wfreport.oos_trades(collide, BALANCE)
+check("a setting named like a trade field does not overwrite it",
+      ("set_breakeven" in cframe.columns and "breakeven" in cframe.columns),
+      True)
+check("the setting keeps its own values",
+      set(cframe["set_breakeven"]) <= {"off", "1R"}, True)
+check("and the trade's own flag keeps its", set(cframe["breakeven"]), {False})
+
+many = wf.walk(["early", "late"], book, wins2, initial_balance=BALANCE,
+               min_trades=1, top_k=2,
+               params_by_name={"early": {"tag": "early"},
+                               "late": {"tag": "late"}})
+mframe, mlead = wfreport.oos_trades(many, BALANCE)
+check("with several picks per window, a row names the one it came from",
+      "run" in mlead, True)
+check("and the settings follow that pick, not the window's headline",
+      sorted(set(mframe["set_tag"])), ["early", "late"])
+
+check("the report renders those columns", all(
+    c in wf_page(result, CONTROLS) for c in ("set_tag", "window")), True)
+
 empty = wf.WalkResult(steps=[], trades=[],
                       metrics=wf.slice_metrics([], BALANCE))
 check("a walk that never traded still renders a page",
