@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """Optimise chosen settings — every combination, run and ranked.
 
-    python tools/optimize.py --engine orb                 pick settings, then run
     python tools/optimize.py --engine orb --list          what can be optimised
-    python tools/optimize.py --engine orb \
-        -p risk_reward=1,2,3 -p breakeven=off,1 --dry-run
+    python tools/optimize.py --engine orb --dry-run       size the grid
+    python tools/optimize.py --engine orb                 run it
 
 You choose which settings to vary. Everything else keeps the value your
 engine's `config.yaml` gives it, so a run is "my configuration, with these two
 knobs turned" rather than a fresh strategy built from defaults.
 
-With no `-p` and a terminal attached, it asks: a numbered list of every setting
-that can be optimised, what each is set to now, and the values it suggests.
-Pick the ones you want, accept or replace the values, and confirm the count.
+Where the settings come from — first of these that says anything:
+
+  1. `optimize.yaml` at the project root, section `<engine>:`. This is the
+     normal way: an optimisation is a thing you edit and re-run, not a command
+     line you have to remember. `--plan FILE` reads a different one,
+     `--no-plan` ignores it.
+  2. `-p NAME=V1,V2` on the command line, repeatable. It OVERRIDES the file
+     for that one setting, so trying a variation never means editing it.
+  3. the interactive picker, when neither says anything and there is a
+     terminal: a numbered list of every setting, what each is set to now, and
+     the values it suggests.
 
 Reading the output
 ------------------
@@ -175,13 +182,27 @@ def print_catalog(rc, specs) -> None:
     print("  Anything not chosen keeps the value your config file gives it.")
 
 
+def _ask_line(prompt: str) -> str:
+    """One typed line, or "" when there is nobody to type it.
+
+    `isatty()` says a terminal is attached; it does not promise anyone is
+    reading from it. A piped or closed stdin raises EOFError on the first
+    prompt, and a traceback is the wrong way to say "nothing was chosen".
+    """
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
+
+
 def ask(rc, specs) -> dict:
     """The interactive picker. Returns a raw selection (key -> list of text)."""
     print_catalog(rc, specs)
     keys = list(specs)
     while True:
-        raw = input("\n  Which settings? numbers or names, comma separated "
-                    "(or 'all', Enter to cancel): ").strip()
+        raw = _ask_line("\n  Which settings? numbers or names, comma "
+                        "separated (or 'all', Enter to cancel): ")
         if not raw:
             return {}
         if raw.lower() in ("all", "*"):
@@ -214,7 +235,7 @@ def ask(rc, specs) -> dict:
         while True:
             prompt = f"    {key:<28}[{default}]: " if default else \
                      f"    {key:<28}: "
-            raw = input(prompt).strip()
+            raw = _ask_line(prompt)
             text = raw or default
             if not text or text.startswith("("):
                 print(f"      {key} has no default — type the values you want, "
@@ -270,6 +291,41 @@ def print_table(df: pd.DataFrame, axes, top: int, sort: str) -> None:
             line += f"{_fmt(row.get(column), pattern):>{width}}"
         print(line)
     print(RULE)
+
+
+def _save_plan(path: str, engine: str, specs, selection) -> None:
+    """Write this selection out so it can be run again.
+
+    `.yaml` comes out in exactly the shape `optimize.yaml` uses — an engine
+    section of lists — so it can be pasted straight in. Anything else is the
+    JSON form. Values are written as the picker SHOWS them ("off", not None;
+    INCLUDE_NEWS, not "on"), because that is the spelling this file's reader
+    accepts back.
+    """
+    shown = {k: [specs[k].show(v) for v in vals]
+             for k, vals in selection.items()}
+    if not path.lower().endswith((".yaml", ".yml")):
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"engine": engine, "params": shown}, fh, indent=2,
+                      default=str)
+        return
+
+    def one(value) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (int, float)):
+            return f"{value:g}"
+        # quoted, because YAML reads a bare off/on/no/yes as a boolean
+        return f'"{value}"'
+
+    width = max(len(k) for k in shown) + 2
+    lines = [f"# written by tools/optimize.py --save-plan",
+             f"{engine}:"]
+    for key, values in shown.items():
+        lines.append(f"  {key + ':':<{width}} "
+                     f"[{', '.join(one(v) for v in values)}]")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
 
 
 def by_axis(df: pd.DataFrame, axis: str) -> pd.DataFrame:
@@ -335,10 +391,14 @@ def main() -> int:
     p.add_argument("--jobs", "-j", type=int,
                    default=max(1, (os.cpu_count() or 2) - 1),
                    help="worker processes (default: %(default)s)")
-    p.add_argument("--plan", default=None,
-                   help="load a saved selection (JSON written by --save-plan)")
-    p.add_argument("--save-plan", default=None,
-                   help="write the selection to a JSON file and reuse it later")
+    p.add_argument("--plan", default=None, metavar="FILE",
+                   help=f"read the settings from FILE instead of "
+                        f"{opt.PLAN_FILE} (.yaml or .json)")
+    p.add_argument("--no-plan", action="store_true",
+                   help=f"ignore {opt.PLAN_FILE} for this run")
+    p.add_argument("--save-plan", default=None, metavar="FILE",
+                   help=f"write this selection to FILE — .yaml comes out ready "
+                        f"to paste into {opt.PLAN_FILE}, anything else is JSON")
 
     g = p.add_argument_group("period and data")
     g.add_argument("--start", default=None)
@@ -348,17 +408,19 @@ def main() -> int:
                    help="which instruments the grid covers. Same as "
                         "-p instrument=A,B — each gets the WHOLE grid.")
     g.add_argument("--out", default=None, help="where results are written")
-    g.add_argument("--trades", action="store_true",
+    g.add_argument("--trades", action="store_true", default=None,
                    help="write a trades CSV per combination")
 
+    # These default to None, not to a value, so the plan file's own setting can
+    # be told apart from "the flag was not given".
     g = p.add_argument_group("what to show")
-    g.add_argument("--sort", default="net_profit",
-                   help="rank by this metric (default: %(default)s). Any "
+    g.add_argument("--sort", default=None,
+                   help="rank by this metric (default: net_profit). Any "
                         "column of all_results.csv, e.g. avg_r, sharpe, "
                         "profit_factor, max_dd_money")
-    g.add_argument("--top", type=int, default=25,
-                   help="how many rows to print (default: %(default)s)")
-    g.add_argument("--min-trades", type=int, default=0,
+    g.add_argument("--top", type=int, default=None,
+                   help="how many rows to print (default: 25)")
+    g.add_argument("--min-trades", type=int, default=None,
                    help="hide combinations with fewer trades than this — a "
                         "three-trade configuration can top any ranking")
     a = p.parse_args()
@@ -385,11 +447,30 @@ def main() -> int:
         return 0
 
     # --- the selection ---------------------------------------------------
+    # Three sources, each overriding the one before it: the plan file, then
+    # -p on the command line. A flag beats the file, so trying one variation
+    # never means editing it.
     raw: dict = {}
-    if a.plan:
-        with open(a.plan, encoding="utf-8") as fh:
-            saved = json.load(fh)
-        raw.update(saved.get("params", saved))
+    plan = opt.Plan(path="")
+    if not a.no_plan:
+        try:
+            plan = opt.read_plan(a.engine, a.plan)
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        if a.plan and plan.empty:
+            print(f"{_rel(plan.path)} says nothing about the '{a.engine}' "
+                  f"engine.", file=sys.stderr)
+            return 2
+        if plan.axes:
+            # Checked on its own, before the command line is merged in, so a
+            # typo in the file is reported as a mistake IN THE FILE, naming it.
+            try:
+                opt.parse_selection(rc, plan.axes, where=_rel(plan.path))
+            except ValueError as exc:
+                print(f"{exc}", file=sys.stderr)
+                return 2
+        raw.update(plan.axes)
     for pair in a.params:
         if "=" not in pair:
             print(f"--param needs NAME=V1,V2 (got {pair!r})", file=sys.stderr)
@@ -398,10 +479,24 @@ def main() -> int:
         raw[key.strip()] = values
     if a.instruments:
         raw["instrument"] = a.instruments
+    o = plan.options
+    if a.sort is None:
+        a.sort = str(o.get("sort") or "net_profit")
+    if a.top is None:
+        a.top = int(o.get("top") or 25)
+    if a.min_trades is None:
+        a.min_trades = int(o.get("min_trades") or 0)
+    if a.trades is None:
+        a.trades = bool(o.get("save_trades"))
+    if a.out is None and o.get("out_dir"):
+        a.out = str(o["out_dir"])
+
     if not raw:
         if not sys.stdin.isatty():
-            print("Nothing to optimise. Name the settings with -p, or run "
-                  "this in a terminal to pick them interactively:\n"
+            where = _rel(plan.path or opt.default_plan_path())
+            print(f"Nothing to optimise. Fill in the '{a.engine}:' section of "
+                  f"{where}, name the settings with -p, or run this in a "
+                  f"terminal to pick them interactively.\n"
                   f"    python tools/optimize.py --engine {a.engine} --list",
                   file=sys.stderr)
             return 2
@@ -426,6 +521,10 @@ def main() -> int:
     print(f"  OPTIMIZER — {a.engine}")
     print(RULE)
     print(f"  config file    {_rel(rc.path)}")
+    source = "the command line" if not plan.axes else _rel(plan.path)
+    if plan.axes and a.params:
+        source += " + the command line"
+    print(f"  settings from  {source}")
     print(f"  period         {start} .. {end}")
     print(f"  clock          {rc.app.server_timezone or ''}"
           f"{'' if rc.app.server_timezone else f'UTC{rc.app.server_utc_offset_hours:+g}'}")
@@ -463,10 +562,13 @@ def main() -> int:
     print(RULE)
 
     if a.save_plan:
-        with open(a.save_plan, "w", encoding="utf-8") as fh:
-            json.dump({"engine": a.engine, "params": raw}, fh, indent=2)
-        print(f"\n  Selection saved to {a.save_plan} — reuse it with "
-              f"--plan {a.save_plan}")
+        _save_plan(a.save_plan, a.engine, specs, selection)
+        print(f"\n  Selection written to {a.save_plan}")
+        if a.save_plan.lower().endswith((".yaml", ".yml")):
+            print(f"  Paste it into {opt.PLAN_FILE} to make it the default, "
+                  f"or run it with --plan {a.save_plan}")
+        else:
+            print(f"  Re-run it with --plan {a.save_plan}")
 
     if a.dry_run:
         print("\n  Dry run — nothing executed. The combinations are:")
@@ -476,7 +578,7 @@ def main() -> int:
             print(f"    ... and {n - 40:,} more")
         return 0
     if not a.yes and sys.stdin.isatty():
-        if input(f"\n  Run {n:,} backtest(s)? [Y/n] ").strip().lower() \
+        if _ask_line(f"\n  Run {n:,} backtest(s)? [Y/n] ").lower() \
                 in ("n", "no"):
             print("  Cancelled — nothing run.")
             return 0

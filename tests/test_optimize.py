@@ -50,6 +50,15 @@ def check_true(name, got):
     check(name, bool(got), True)
 
 
+def plan_error(rc_, axes, where):
+    """The message `parse_selection` raises, so a test can look inside it."""
+    try:
+        opt.parse_selection(rc_, axes, where=where)
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
 # --------------------------------------------------------------------------
 RAW = {
     "engine": "orb",
@@ -329,6 +338,93 @@ check("the longest losing streak is no longer than the losses",
       row["max_consec_losses"] <= row["losses"], True)
 check("drawdown is reported as a positive amount of money",
       row["max_dd_money"] >= 0, True)
+
+
+# ==========================================================================
+print("\n--- the plan file ----------------------------------------------------")
+
+import json                                                   # noqa: E402
+import os                                                     # noqa: E402
+import tempfile                                               # noqa: E402
+
+tmp = tempfile.mkdtemp(prefix="orb_optimize_")
+
+
+def write(name: str, text: str) -> str:
+    path = os.path.join(tmp, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+sectioned = write("sectioned.yaml", """
+orb:
+  risk_reward: [1, 2, 3]
+  breakeven:   ["off", 1.0]
+  sort:        avg_r
+  top:         10
+
+orb_reverse:
+  opt.sl_range_mult: [0.5, 1.0]
+""")
+plan = opt.read_plan("orb", sectioned)
+check("an engine's section is read", plan.axes,
+      {"risk_reward": [1, 2, 3], "breakeven": ["off", 1.0]})
+check("the keys that are not settings are kept apart",
+      plan.options, {"sort": "avg_r", "top": 10})
+check("another engine's section is not mixed in",
+      opt.read_plan("orb_reverse", sectioned).axes,
+      {"opt.sl_range_mult": [0.5, 1.0]})
+check("an engine the file says nothing about is silence, not an error",
+      opt.read_plan("orb", write("other.yaml",
+                                 "orb_reverse:\n  risk_reward: [1]\n")).empty,
+      True)
+check("a file that does not exist is silence too",
+      opt.read_plan("orb", os.path.join(tmp, "absent.yaml")).empty, True)
+check("a commented-out axis left as null is not an axis",
+      opt.read_plan("orb", write("null.yaml",
+                                 "orb:\n  risk_reward: null\n")).axes, {})
+
+# YAML 1.1 reads a bare on/off/yes/no as a boolean; the words still have to
+# mean what the person who typed them meant.
+bare = opt.read_plan("orb", write("bare.yaml", """
+orb:
+  news:      [on, off]
+  breakeven: [off, 1.5]
+"""))
+parsed = opt.parse_selection(rc, bare.axes)
+check("a bare `on` / `off` still means the news mode", parsed["news"],
+      ["on", "off"])
+check("a bare `off` still means break-even disabled", parsed["breakeven"],
+      [None, 1.5])
+
+check("a flat file needs no engine section",
+      opt.read_plan("orb", write("flat.yaml", "risk_reward: [1, 2]\n")).axes,
+      {"risk_reward": [1, 2]})
+check("the JSON --save-plan writes is read back",
+      opt.read_plan("orb", write("saved.json", json.dumps(
+          {"engine": "orb", "params": {"risk_reward": [1, 2]}}))).axes,
+      {"risk_reward": [1, 2]})
+
+for name, text, why in [
+        ("scalar.yaml", "orb:\n  risk_reward: 2\n",
+         "a value that is not a list"),
+        ("wrong_engine.json",
+         json.dumps({"engine": "orb_reverse", "params": {"risk_reward": [1]}}),
+         "a saved plan for a different engine")]:
+    try:
+        opt.read_plan("orb", write(name, text))
+        check(f"refuses {why}", "accepted", "ValueError")
+    except ValueError:
+        check(f"refuses {why}", "ValueError", "ValueError")
+
+check("an unknown setting names the file it came from",
+      "myplan.yaml" in plan_error(rc, {"risk_rewrd": [1, 2]}, "myplan.yaml"),
+      True)
+check("the plan file the tool looks for is the shipped one",
+      os.path.basename(opt.default_plan_path()), opt.PLAN_FILE)
+check("and the shipped one parses", isinstance(opt.read_plan("orb"), opt.Plan),
+      True)
 
 
 # ==========================================================================

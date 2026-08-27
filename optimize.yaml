@@ -1,0 +1,108 @@
+# ===========================================================================
+#  OPTIMIZER  —  which settings to try, and with which values
+#
+#      python tools/optimize.py --engine orb --dry-run    size it first
+#      python tools/optimize.py --engine orb              run it
+#
+#  This file is read automatically. One section per engine; the tool takes the
+#  section named by --engine and runs EVERY COMBINATION of the lists in it.
+#
+#  Anything you do NOT list here keeps the value your engine's config.yaml
+#  gives it — read from the session that config would really have run. That is
+#  the whole point: this file asks a question ABOUT your configuration, it does
+#  not replace it.
+#
+#  WHY THIS IS NOT IN config.yaml
+#  Each engine's config.yaml describes how the strategy TRADES, and it is the
+#  file a live run reads. A list of values to try is a research question about
+#  that file — it changes far more often, and must never be mistaken for what
+#  the strategy is actually set to. So they stay apart.
+#
+#  RULES
+#    * every value is a LIST, even a list of one:   risk_reward: [2]
+#    * comment a setting out (or set it to null) to stop varying it
+#    * the count is the product of every list, and it grows faster than it
+#      looks — 3 x 3 x 4 x 2 is 72 backtests. --dry-run prints it first
+#    * quote "off", "on", "no" and "yes": YAML turns them into booleans
+#
+#  WHAT CAN GO IN A SECTION
+#      python tools/optimize.py --engine orb --list
+#
+#  prints every setting for that engine, what it is set to now, and the values
+#  it suggests. The names below are the names that command prints.
+#
+#      market   instrument
+#      window   session  range_start  orb_minutes  range_end  stop_time
+#               signal_timeframe
+#      trade    risk_reward  sl_mode  lots  breakeven  pullback_entry
+#               require_range_reentry
+#      filter   max_trades_per_session  close_at_stop_time  news
+#      costs    spread_points  slippage_points  commission_per_lot_per_side
+#      engine   opt.<option>   — that engine's own options, e.g.
+#                               opt.sl_range_mult, opt.direction (orb_reverse)
+#
+#  ON THE COMMAND LINE
+#    -p NAME=V1,V2      overrides one setting from this file, for one run
+#    --plan other.yaml  reads a different file instead of this one
+#    --file is not needed: this file is the default
+# ===========================================================================
+
+
+# ===========================================================================
+#  orb  —  the opening-range breakout
+# ===========================================================================
+orb:
+
+  # ---- the settings to vary -----------------------------------------------
+  # Uncomment what you want to optimise and edit the values. Everything is
+  # commented out to start with, so a plain `python tools/optimize.py --engine
+  # orb` still asks you interactively until you fill this in.
+
+  # risk_reward:            [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5]
+  # breakeven:              ["off", 1.0, 1.5]     # trigger in R, or "off"
+  # max_trades_per_session: [1, 2, 3, 0]          # 1=R  2=RR  3=RRR  0=unlimited
+  # session:                [ASIA, LONDON, NEW_YORK]
+  # orb_minutes:            [15, 30, 60]
+  # signal_timeframe:       [M1, M5, M15]
+  # sl_mode:                [mid_range, full_range]
+  # pullback_entry:         [false, true]
+  # news:                   ["on", "off"]         # trade through / skip news days
+  # instrument:             [gc, es, nq]          # each gets the WHOLE grid
+
+  # Costs are worth a run of their own: a setting that only wins at zero
+  # spread is not a setting, it is an artefact.
+  # spread_points:          [0, 1, 2]
+  # slippage_points:        [0, 1]
+
+  # ---- how the results are reported ---------------------------------------
+  # Not settings to vary. Any command-line flag overrides these.
+  out_dir:    backtest/orb/optimize/            # null -> backtest/orb/optimize/
+  sort:       net_profit      # any results column: avg_r, sharpe, profit_factor...
+  top:        25              # rows printed to the terminal
+  min_trades: 0               # hide thinner configurations than this
+  save_trades: false          # a trades CSV per combination
+
+
+# ===========================================================================
+#  orb_reverse  —  fade the breakout; the stop is a multiple of the range
+# ===========================================================================
+orb_reverse:
+
+  # opt.sl_range_mult:      [0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
+  # opt.direction:          [reverse, forward]   # keep BOTH — forward is the
+  #                                              # control arm. Without it a
+  #                                              # profitable fade cannot be
+  #                                              # told apart from a stop
+  #                                              # distance that simply suits
+  #                                              # the market.
+  # risk_reward:            [1, 1.5, 2, 2.5, 3]
+  # max_trades_per_session: [1, 2, 3]
+  # session:                [ASIA, LONDON, NEW_YORK]
+
+  out_dir:    backtest/orb_reverse/optimize/            # null -> backtest/orb_reverse/optimize/
+  # Lots are fixed, so a 2.0x stop multiplier risks 4x the money of a 0.5x one
+  # per trade: net P&L is NOT comparable down that column. avg_r is.
+  sort:       avg_r
+  top:        25
+  min_trades: 0
+  save_trades: false

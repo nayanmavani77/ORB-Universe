@@ -336,7 +336,49 @@ python tools\optimize.py --engine orb --list
 python tools\optimize.py --engine orb_reverse --list
 ```
 
-Pick them interactively — the normal way to use it:
+### Where you write the settings: `optimize.yaml`
+
+`optimize.yaml` in the project root is the file you edit. One section per
+engine; the tool reads the section named by `--engine` automatically:
+
+```yaml
+orb:
+  risk_reward:            [1, 1.5, 2, 2.5, 3]
+  breakeven:              ["off", 1.0, 1.5]
+  max_trades_per_session: [1, 2, 3, 0]
+
+  sort:       net_profit       # not a setting to vary — how results are ranked
+  top:        25
+  min_trades: 0
+
+orb_reverse:
+  opt.sl_range_mult: [0.5, 1.0, 1.5]
+  opt.direction:     [reverse, forward]
+```
+
+```powershell
+python tools\optimize.py --engine orb --dry-run    # size it first
+python tools\optimize.py --engine orb             # run it
+```
+
+* every value is a **list**, even a list of one — `risk_reward: [2]`
+* comment a line out (or set it to `null`) to stop varying that setting
+* quote `"off"`, `"on"`, `"no"`, `"yes"` — YAML turns bare ones into booleans
+* the names are exactly what `--list` prints
+* `sort`, `top`, `min_trades`, `out_dir` and `save_trades` are settings for the
+  **tool**, not settings to vary; any command-line flag overrides them
+
+It is deliberately **not** a block inside each engine's `config.yaml`: that
+file describes how the strategy trades and is what a live run reads, while a
+list of values to try is a research question about it that changes far more
+often.
+
+`--plan other.yaml` reads a different file, and `--no-plan` ignores it for one
+run.
+
+### The other two ways
+
+Pick them interactively — what happens when the file says nothing:
 
 ```powershell
 python tools\optimize.py --engine orb
@@ -344,9 +386,11 @@ python tools\optimize.py --engine orb
 
 It prints the numbered catalogue, asks which settings to vary, offers a list of
 values for each (Enter accepts), then shows the combination count and asks
-before running anything.
+before running anything. `--save-plan my.yaml` writes what you picked in
+`optimize.yaml`'s own shape, ready to paste in.
 
-Or name them on the command line, one `-p` per setting:
+Or name them on the command line, one `-p` per setting. **`-p` overrides the
+file** for that setting, so trying one variation never means editing it:
 
 ```powershell
 python tools\optimize.py --engine orb -p risk_reward=1,2,3 -p breakeven=off,1,1.5 --dry-run
@@ -384,7 +428,9 @@ than which single row happened to win.
 | `--min-trades 20` | hide thin configurations — three trades can top any ranking |
 | `-i gc,es` | run the whole grid on each instrument |
 | `--trades` | write a trades CSV per combination |
-| `--save-plan p.json` / `--plan p.json` | save a selection, and re-run it later |
+| `--plan FILE` | read FILE instead of `optimize.yaml` (`.yaml` or `.json`) |
+| `--no-plan` | ignore `optimize.yaml` for this run |
+| `--save-plan FILE` | write this selection out; `.yaml` is ready to paste into `optimize.yaml` |
 | `-j N` | worker processes; each loads its own copy of the bars |
 
 Results land in `backtest\<engine>\optimize\_summary\`.

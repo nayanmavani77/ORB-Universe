@@ -46,6 +46,7 @@ from __future__ import annotations
 import copy
 import itertools
 import math
+import os
 from dataclasses import dataclass, field, fields as dc_fields
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
@@ -174,6 +175,11 @@ def _parse(spec: ParamSpec, text: Any) -> Any:
             raise ValueError(
                 f"{spec.key}: expected HH:MM (got {text!r}).") from None
         return f"{int(hh):02d}:{int(mm):02d}"
+    if isinstance(text, bool) and spec.kind == "choice":
+        # YAML reads a bare `on` / `off` as a boolean, so `news: [on, off]` in
+        # a plan file arrives as [True, False]. Those are the words the user
+        # wrote, and they mean what they say.
+        text = "on" if text else "off"
     word = str(text).strip()
     if spec.choices:
         lookup = {str(c).strip().lower(): c for c in spec.choices}
@@ -544,7 +550,133 @@ class OptItem:
         return out
 
 
-def parse_selection(rc, raw: Mapping[str, Any]) -> Dict[str, List[Any]]:
+# ==========================================================================
+# The plan file
+# ==========================================================================
+#: Where an optimisation is written down. One section per engine, at the
+#: project root, so a grid is something you EDIT and re-run rather than a
+#: command line you have to remember:
+#:
+#:     orb:
+#:       risk_reward: [1, 2, 3]
+#:       breakeven:   ["off", 1.0, 1.5]
+#:
+#:     orb_reverse:
+#:       opt.sl_range_mult: [0.5, 1.0, 1.5]
+#:
+#: Deliberately NOT a block inside each engine's `config.yaml`. That file
+#: describes how the engine TRADES, and is the thing a live run reads; a list
+#: of values to try is a research question about it, changes far more often,
+#: and must never be mistaken for what the strategy is set to.
+PLAN_FILE = "optimize.yaml"
+
+#: keys in a section that are settings for the TOOL, not settings to vary
+PLAN_RESERVED = ("out_dir", "sort", "top", "min_trades", "save_trades")
+
+
+@dataclass
+class Plan:
+    """One engine's section of a plan file."""
+    axes: Dict[str, Any] = field(default_factory=dict)
+    options: Dict[str, Any] = field(default_factory=dict)
+    path: str = ""
+    #: True when the file exists but says nothing about this engine — which is
+    #: not an error, and must not be reported as one: it is how a shipped
+    #: template with every line commented out arrives.
+    empty: bool = True
+
+
+def _where(path: str) -> str:
+    """A plan file's path as a message should show it — relative when that is
+    possible. `os.path.relpath` raises across Windows drives."""
+    try:
+        return os.path.relpath(path)
+    except ValueError:
+        return path
+
+
+def default_plan_path() -> str:
+    """`optimize.yaml` beside the repo, not beside the working directory."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, PLAN_FILE)
+
+
+def read_plan(engine: str, path: Optional[str] = None) -> Plan:
+    """The plan for one engine.
+
+    Accepts three shapes, because all three exist in the wild:
+
+      * engine-sectioned YAML — `optimize.yaml`, the normal case;
+      * a flat mapping of axis -> values, for a file that only ever describes
+        one engine;
+      * the JSON `--save-plan` writes, `{"engine": ..., "params": {...}}`.
+
+    A missing default file is not an error — most runs do not use one.
+    """
+    path = path or default_plan_path()
+    if not os.path.exists(path):
+        return Plan(path=path)
+    raw = _read_plan_file(path)
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"{_where(path)}: expected a mapping of setting -> list of values.")
+
+    # the JSON --save-plan writes
+    if isinstance(raw.get("params"), dict):
+        named = str(raw.get("engine") or engine).strip().lower()
+        if named != str(engine).strip().lower():
+            raise ValueError(
+                f"{_where(path)} is a plan for the '{named}' engine, but this run is "
+                f"'{engine}'.")
+        return _split_plan(raw["params"], path)
+
+    sectioned = {k: v for k, v in raw.items() if isinstance(v, dict)}
+    if sectioned:
+        # A file with engine sections. Missing this engine is silence, not an
+        # error: one file describes several engines and you run one at a time.
+        section = sectioned.get(str(engine).strip().lower())
+        if section is None:
+            return Plan(path=path)
+        return _split_plan(section, path)
+    return _split_plan(raw, path)
+
+
+def _split_plan(section: Mapping[str, Any], path: str) -> Plan:
+    axes, options = {}, {}
+    for key, value in dict(section or {}).items():
+        name = str(key).strip()
+        if name in PLAN_RESERVED:
+            options[name] = value
+        elif value is None:
+            continue                       # a commented-out axis left as null
+        elif not isinstance(value, (list, tuple)):
+            raise ValueError(
+                f"{_where(path)}: {name} must be a list of the values to try, "
+                f"e.g. [1, 2, 3] (got {value!r}).")
+        else:
+            axes[name] = list(value)
+    return Plan(axes=axes, options=options, path=path,
+                empty=not axes and not options)
+
+
+def _read_plan_file(path: str):
+    if path.lower().endswith(".json"):
+        import json
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    try:
+        import yaml
+    except ImportError:                                   # pragma: no cover
+        raise SystemExit(
+            f"Reading {os.path.basename(path)} needs PyYAML — "
+            f"`pip install pyyaml`") from None
+    with open(path, encoding="utf-8") as fh:
+        return yaml.safe_load(fh.read()) or {}
+
+
+# ==========================================================================
+def parse_selection(rc, raw: Mapping[str, Any],
+                    where: str = "") -> Dict[str, List[Any]]:
     """`{"risk_reward": "1,2,3"}` -> `{"risk_reward": [1.0, 2.0, 3.0]}`.
 
     Accepts a comma-separated string or an already-split list, so the same
@@ -557,7 +689,8 @@ def parse_selection(rc, raw: Mapping[str, Any]) -> Dict[str, List[Any]]:
     unknown = [k for k in raw if k not in specs]
     if unknown:
         raise ValueError(
-            f"Unknown setting(s) {sorted(unknown)}. "
+            f"{where + ': ' if where else ''}unknown setting(s) "
+            f"{sorted(unknown)} for the '{rc.engine}' engine. "
             f"Run with --list to see what can be optimised.")
     out: Dict[str, List[Any]] = {}
     for key in specs:
@@ -571,8 +704,11 @@ def parse_selection(rc, raw: Mapping[str, Any]) -> Dict[str, List[Any]]:
         if not values:
             raise ValueError(f"{key}: no values given.")
         spec = specs[key]
-        parsed = [_breakeven(v) if key == "breakeven" else spec.parse(v)
-                  for v in values]
+        try:
+            parsed = [_breakeven(v) if key == "breakeven" else spec.parse(v)
+                      for v in values]
+        except ValueError as exc:
+            raise ValueError(f"{where + ': ' if where else ''}{exc}") from None
         # A repeated value would run the same backtest twice and then be
         # counted twice in every by-axis average.
         seen, unique = set(), []

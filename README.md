@@ -602,9 +602,37 @@ defaults.
 
 ```bash
 python tools/optimize.py --engine orb --list          # what can be optimised
-python tools/optimize.py --engine orb                 # pick them interactively
+python tools/optimize.py --engine orb --dry-run       # size the grid first
+python tools/optimize.py --engine orb                 # run it
+```
+
+You write the grid in **`optimize.yaml`** at the project root — one section per
+engine, read automatically:
+
+```yaml
+orb:
+  risk_reward:            [1, 1.5, 2, 2.5, 3]
+  breakeven:              ["off", 1.0, 1.5]
+  max_trades_per_session: [1, 2, 3, 0]
+
+orb_reverse:
+  opt.sl_range_mult: [0.5, 1.0, 1.5]
+  opt.direction:     [reverse, forward]
+```
+
+It is deliberately *not* a block inside each engine's `config.yaml`: that file
+describes how the strategy trades and is what a live run reads, while a list of
+values to try is a research question about it that changes far more often.
+
+Two ways around the file. `-p NAME=V1,V2` overrides one setting from the
+command line, so trying a variation never means editing it; and with nothing
+written down anywhere the tool asks — a numbered catalogue, values suggested for
+each, then `--save-plan my.yaml` to keep what you picked in `optimize.yaml`'s
+own shape.
+
+```bash
 python tools/optimize.py --engine orb -p risk_reward=1,2,3 -p breakeven=off,1,1.5
-python tools/optimize.py --engine orb_reverse -p opt.sl_range_mult=0.5,1,1.5     -p opt.direction=reverse,forward --sort avg_r
+python tools/optimize.py --engine orb_reverse -p opt.direction=reverse,forward --sort avg_r
 ```
 
 The catalogue is built from the settings that exist rather than from a list
@@ -622,10 +650,12 @@ in the longest streaks, the long/short split, average duration and commission to
 cannot: what one setting is worth *averaged over every other setting*, which is
 a far better guide than whichever single row happened to come first.
 
-`--dry-run` prints the count before anything runs, `--min-trades` hides the
-thin configurations that otherwise top every ranking, and `--save-plan` /
-`--plan` keep a selection so the same optimisation can be re-run on another
-period. Full flag list in [`docs/COMMANDS.md`](docs/COMMANDS.md) §5c.
+`--dry-run` prints the count before anything runs — worth doing every time,
+because the count is the product of every list and grows faster than it looks —
+and `--min-trades` hides the thin configurations that otherwise top every
+ranking. `--plan other.yaml` runs a different file, `--no-plan` ignores
+`optimize.yaml` for one run. Full flag list in
+[`docs/COMMANDS.md`](docs/COMMANDS.md) §5c.
 
 The two cautions from the sweep apply here with more force, because you can
 make this grid arbitrarily large: net P&L is not comparable across `lots` or a

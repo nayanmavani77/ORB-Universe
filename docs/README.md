@@ -43,6 +43,8 @@ python tools/optimize.py --engine orb            # optimise settings you pick
 ```
 
 Every tool works for every engine and reads that engine's own `config.yaml`.
+`tools/optimize.py` reads `optimize.yaml` at the project root — one section per
+engine, the settings you want varied and the values to try.
 `tools/sweep.py` runs the grid the engine declares; `tools/optimize.py` runs
 the grid you declare — `--list` shows what it can vary.
 
