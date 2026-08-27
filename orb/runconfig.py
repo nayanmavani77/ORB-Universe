@@ -41,7 +41,7 @@ from dataclasses import asdict
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from .config import AppConfig, StrategyConfig
-from .markets import SESSION_ORDER, range_window
+from .markets import SESSION_ORDER, range_window, window_minutes
 from .registry import names as engine_names
 from .registry import settings_for, spec
 
@@ -480,11 +480,8 @@ def _assert_shared_blocks_agree(configs: Sequence[RunConfig]) -> None:
 
 
 # --------------------------------------------------------------------------
-def _window_minutes(start: str, end: str) -> int:
-    def mins(hhmm: str) -> int:
-        h, m = (int(x) for x in str(hhmm).split(":"))
-        return h * 60 + m
-    return (mins(end) - mins(start)) % 1440
+#: how long a range window is — one definition, in `orb.markets`
+_window_minutes = window_minutes
 
 
 def _apply_run_overrides(session: StrategyConfig, o: Dict[str, Any],

@@ -591,6 +591,48 @@ The winner of a sweep is the winner *of that sweep*. Prefer a setting sitting in
 the middle of a plateau of good neighbours over an isolated peak — the peak is
 usually the sample, not the edge.
 
+### Optimising the settings you choose: `tools/optimize.py`
+
+A sweep runs the grid the *engine* declares. The optimizer runs the grid *you*
+declare: pick any settings out of a catalogue, give each a list of values, and
+every combination is generated, run and ranked side by side. Anything you do
+not pick keeps the value your config file gives it — so this is "my
+configuration, with these three knobs turned", not a strategy rebuilt from
+defaults.
+
+```bash
+python tools/optimize.py --engine orb --list          # what can be optimised
+python tools/optimize.py --engine orb                 # pick them interactively
+python tools/optimize.py --engine orb -p risk_reward=1,2,3 -p breakeven=off,1,1.5
+python tools/optimize.py --engine orb_reverse -p opt.sl_range_mult=0.5,1,1.5     -p opt.direction=reverse,forward --sort avg_r
+```
+
+The catalogue is built from the settings that exist rather than from a list
+kept by hand: every field of a session, the account cost fields, the declared
+instruments, and whatever options *that* engine's `settings.py` declares — so
+`opt.sl_range_mult` appears for the reversal and nowhere else, and an option
+added to an engine tomorrow is optimisable with no further edit.
+
+Every combination is reported on one row: **net P&L, max drawdown (money and
+%), profit factor, Sharpe, total trades, win rate, expectancy, avg R, max
+consecutive wins, max consecutive losses** and recovery factor to the terminal;
+that plus gross profit and loss, largest win and loss, the money made and lost
+in the longest streaks, the long/short split, average duration and commission to
+`all_results.csv`. A `by_<setting>.csv` per axis answers the question a ranking
+cannot: what one setting is worth *averaged over every other setting*, which is
+a far better guide than whichever single row happened to come first.
+
+`--dry-run` prints the count before anything runs, `--min-trades` hides the
+thin configurations that otherwise top every ranking, and `--save-plan` /
+`--plan` keep a selection so the same optimisation can be re-run on another
+period. Full flag list in [`docs/COMMANDS.md`](docs/COMMANDS.md) §5c.
+
+The two cautions from the sweep apply here with more force, because you can
+make this grid arbitrarily large: net P&L is not comparable across `lots` or a
+stop-distance axis (rank those by `avg_r`), and the more combinations you run
+the better the best row looks and the less it means. `tools/walk_forward.py` is
+what turns a promising row into evidence.
+
 ### Adding risk:reward as a fourth dimension
 
 ```bash

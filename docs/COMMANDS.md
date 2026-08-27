@@ -322,6 +322,84 @@ net P&L** — with a stop-size axis, a 2.0× multiplier stakes 4× the money of 
 
 ---
 
+## 5c. Optimizer — pick the settings, run every combination
+
+A sweep runs the grid the **engine** declares. The optimizer runs the grid
+**you** declare: choose any settings from a catalogue, give each a list of
+values, and every combination is generated, run and ranked. Everything you do
+not choose keeps the value your config file gives it.
+
+See what can be optimised, and what each is set to now:
+
+```powershell
+python tools\optimize.py --engine orb --list
+python tools\optimize.py --engine orb_reverse --list
+```
+
+Pick them interactively — the normal way to use it:
+
+```powershell
+python tools\optimize.py --engine orb
+```
+
+It prints the numbered catalogue, asks which settings to vary, offers a list of
+values for each (Enter accepts), then shows the combination count and asks
+before running anything.
+
+Or name them on the command line, one `-p` per setting:
+
+```powershell
+python tools\optimize.py --engine orb -p risk_reward=1,2,3 -p breakeven=off,1,1.5 --dry-run
+python tools\optimize.py --engine orb -p session=LONDON,NEW_YORK -p orb_minutes=15,30,60 -p signal_timeframe=M1,M5
+python tools\optimize.py --engine orb_reverse -p opt.sl_range_mult=0.5,1,1.5 -p opt.direction=reverse,forward
+```
+
+`opt.*` are the engine's own options, read straight off its `settings.py` — add
+an option to an engine and it appears here with no other edit.
+
+Every combination is reported on the same row:
+
+| | |
+|---|---|
+| **Net P&L** | money made, and `return_pct` beside it |
+| **Drawdown** | `max_dd_money` and `max_dd_pct`, on the closed-trade balance curve |
+| **Profit factor** | gross profit / gross loss |
+| **Sharpe** | per trade, annualisation-free: `mean / stdev x sqrt(n)` |
+| **Total trades** | with wins, losses and win rate |
+| **Max consecutive wins / losses** | and the money made or lost in each streak |
+| plus | expectancy, avg R, total R, recovery factor, largest win and loss, long/short split, average duration, commission |
+
+The headline columns print to the terminal; the full set goes to
+`all_results.csv`. A `by_<setting>.csv` per axis answers the more useful
+question — what one setting is worth *averaged over everything else*, rather
+than which single row happened to win.
+
+| flag | what it does |
+|---|---|
+| `-p NAME=V1,V2` | one setting to optimise, repeatable |
+| `--list` | the catalogue, with the current value of each |
+| `--dry-run` | the count and the combinations, then stop |
+| `--sort avg_r` | rank by any result column (default `net_profit`) |
+| `--top 25` | how many rows to print |
+| `--min-trades 20` | hide thin configurations — three trades can top any ranking |
+| `-i gc,es` | run the whole grid on each instrument |
+| `--trades` | write a trades CSV per combination |
+| `--save-plan p.json` / `--plan p.json` | save a selection, and re-run it later |
+| `-j N` | worker processes; each loads its own copy of the bars |
+
+Results land in `backtest\<engine>\optimize\_summary\`.
+
+Two things the table cannot say for you:
+
+* **Net P&L is not comparable across `lots`, or across a stop-distance axis**
+  like `opt.sl_range_mult` — those rows risk different money per trade. Rank
+  them with `--sort avg_r`.
+* **The best row of a grid is the best row of a grid.** The more combinations
+  you run, the better the top row looks and the less it means. Take a promising
+  setting to `tools\walk_forward.py` before trading it.
+
+---
+
 ## 5b. Getting data for a new instrument
 
 Databento bills by volume, and `stype_in: parent` returns **every** contract

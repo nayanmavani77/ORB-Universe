@@ -37,6 +37,21 @@ def add_minutes(hhmm: str, minutes: int) -> str:
             + timedelta(minutes=int(minutes))).strftime("%H:%M")
 
 
+def window_minutes(start: str, end: str) -> int:
+    """How long an opening range is, in minutes — "03:00".."03:30" -> 30.
+
+    The inverse of `add_minutes`, and the one place the wrap at midnight is
+    handled. `runconfig` and the optimizer both need it to answer "what ORB
+    length is this session already using?" before changing one end of the
+    window, and two copies of that arithmetic is exactly the kind of quiet
+    disagreement this module exists to prevent.
+    """
+    def mins(hhmm: str) -> int:
+        h, m = (int(x) for x in str(hhmm).split(":"))
+        return h * 60 + m
+    return (mins(end) - mins(start)) % 1440
+
+
 def open_time(session: str) -> str:
     return SESSIONS[_key(session)][0]
 

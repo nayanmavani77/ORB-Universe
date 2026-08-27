@@ -39,9 +39,12 @@ that tries to carry a credential is refused at load.
 python tools/backtest.py --engine orb            # one backtest
 python tools/sweep.py    --engine orb --dry-run  # size a sweep first
 python tools/sweep.py    --engine orb            # run it
+python tools/optimize.py --engine orb            # optimise settings you pick
 ```
 
-Both tools work for every engine and read that engine's own `config.yaml`.
+Every tool works for every engine and reads that engine's own `config.yaml`.
+`tools/sweep.py` runs the grid the engine declares; `tools/optimize.py` runs
+the grid you declare — `--list` shows what it can vary.
 
 To run engines together on one account, name several — their sessions merge:
 
