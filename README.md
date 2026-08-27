@@ -660,8 +660,64 @@ ranking. `--plan other.yaml` runs a different file, `--no-plan` ignores
 The two cautions from the sweep apply here with more force, because you can
 make this grid arbitrarily large: net P&L is not comparable across `lots` or a
 stop-distance axis (rank those by `avg_r`), and the more combinations you run
-the better the best row looks and the less it means. `tools/walk_forward.py` is
-what turns a promising row into evidence.
+the better the best row looks and the less it means. The next section is what
+turns a promising row into evidence.
+
+### Walking it forward: `tools/walk_optimize.py`
+
+An optimisation tells you the best settings *for the period you optimised*.
+Some of what made them best is luck that will not repeat, and the bigger the
+grid the more of it there is. Walk-forward measures what the procedure would
+actually have earned:
+
+```
+for each step through the history:
+    FIT    look only at the window BEFORE this one, rank the grid, take the best
+    TEST   trade that choice through the next window, and record it
+```
+
+```bash
+python tools/walk_optimize.py --engine orb --fit 3m --step 2w --dry-run
+python tools/walk_optimize.py --engine orb --fit 3m --step 2w
+```
+
+`--fit` is how much history each choice is made on, `--step` how long that
+choice is then traded before re-optimising. Both take `14d`, `2w`, `3m`, `1y` —
+days, weeks, calendar months, calendar years — and both can live in
+`optimize.yaml` beside the grid, because the settings you optimise are the
+settings you want tested. `--anchored` grows the fit window instead of sliding
+it; `--select avg_r` changes what "best" means; `--min-trades` keeps a two-trade
+fluke from winning a window.
+
+Every recorded trade happens on data the choice never saw, and the result is
+printed against three controls — the settings your config already has, the
+average of the whole grid, and the single best row chosen *with* hindsight,
+which is the number a plain optimisation would have reported and which nobody
+could have earned. A walk that cannot beat your existing config is an
+optimisation that is not earning its keep.
+
+The table worth the whole exercise is the last one:
+
+```
+  WHAT WAS CHOSEN, AND HOW OFTEN   (6 window(s) traded)
+    risk_reward                 3.0 x6
+    breakeven                   off x5, 1R x1
+    max_trades_per_session      0 x6
+```
+
+A setting that lands on the same value window after window is describing the
+market, and belongs in `config.yaml`. One that lands somewhere new every window
+is describing the noise in its own fit window, and the fact that it "optimised"
+to a value means nothing.
+
+It is cheap for what it is: each combination runs **once** over the whole
+history and every window is a slice of its trades, so twenty windows over a
+hundred combinations costs a hundred backtests rather than two thousand. That
+is exact, not an approximation — lots are fixed and sessions are independent, so
+a trade's P&L cannot depend on what came before it, and
+`tests/test_walkforward.py` holds the shortcut to that standard by running a
+window for real and requiring every figure to match. Full flag list in
+[`docs/COMMANDS.md`](docs/COMMANDS.md) §5d.
 
 ### Adding risk:reward as a fourth dimension
 
@@ -920,6 +976,8 @@ run_live.py  download_data.py         entry points
 tools/
   backtest.py              one backtest of any engine  <- the everyday tool
   sweep.py                 sweep one engine's axes     <- the everyday tool
+  optimize.py              every combination of the settings YOU pick
+  walk_optimize.py         the same grid, walked forward out of sample
   golden_master.py         24 backtests, trade for trade — the safety net
   mt5_check.py             prove the MT5 connection before trusting it
   merge_data.py            combine DBN files into one parquet

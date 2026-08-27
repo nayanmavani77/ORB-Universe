@@ -30,8 +30,10 @@ count is printed before anything runs so an unaffordable grid is refused by you
 rather than discovered three hours in.
 
 It is also not a verdict. The best row of an exhaustive grid is the best row of
-an exhaustive grid — over one period, on one instrument. `tools/walk_forward.py`
-is what tests whether a chosen setting survives out of sample.
+an exhaustive grid — over one period, on one instrument. `orb/walkforward.py`
+and `tools/walk_optimize.py` are what test whether a chosen setting survives out
+of sample: same grid, same plan file, but every result measured on data the
+choice never saw.
 
 Layout
 ------
@@ -570,8 +572,14 @@ class OptItem:
 #: and must never be mistaken for what the strategy is set to.
 PLAN_FILE = "optimize.yaml"
 
-#: keys in a section that are settings for the TOOL, not settings to vary
-PLAN_RESERVED = ("out_dir", "sort", "top", "min_trades", "save_trades")
+#: Keys in a section that are settings for the TOOL, not settings to vary.
+#: `fit`, `step`, `anchored`, `select` and `top_k` belong to
+#: tools/walk_optimize.py and `sort`, `top` and `save_trades` to
+#: tools/optimize.py; `out_dir` and `min_trades` are read by both. They share
+#: one section deliberately — the grid you optimise is the grid you walk
+#: forward, and keeping them apart would mean maintaining it twice.
+PLAN_RESERVED = ("out_dir", "sort", "top", "min_trades", "save_trades",
+                 "fit", "step", "anchored", "select", "top_k")
 
 
 @dataclass
@@ -586,13 +594,20 @@ class Plan:
     empty: bool = True
 
 
-def _where(path: str) -> str:
-    """A plan file's path as a message should show it — relative when that is
-    possible. `os.path.relpath` raises across Windows drives."""
+def rel_path(path: str) -> str:
+    """A path as a message should show it — relative when that is possible.
+
+    `os.path.relpath` RAISES on Windows when the two paths are on different
+    drives, and a tool must not die while formatting a banner line.
+    """
     try:
         return os.path.relpath(path)
-    except ValueError:
-        return path
+    except ValueError:                                    # different drives
+        return os.path.abspath(path)
+
+
+#: the old private spelling, kept because this module uses it in messages
+_where = rel_path
 
 
 def default_plan_path() -> str:
@@ -824,6 +839,24 @@ def build_items(rc, selection: Mapping[str, Sequence]) -> List[OptItem]:
     return out
 
 
+def base_item(rc, instrument: str = "") -> OptItem:
+    """The config exactly as written, as one more combination.
+
+    The control arm. A walk-forward that beats nothing is not a result, and
+    "nothing" here means the settings the config already has — so the same
+    machinery has to be able to produce that run too, over the same bars, with
+    the same statistics.
+    """
+    base = copy.deepcopy(rc.app)
+    base.backtest.dbn_paths = rc.data_paths()
+    cfg, session = _base_config(rc, base, instrument)
+    _finish(cfg, session)
+    session.name = "BASE"
+    cfg.sessions = {"BASE": session}
+    return OptItem(run_name="BASE", cfg=cfg, engine=session.engine,
+                   instrument=session.instrument or instrument, params={})
+
+
 def _base_config(rc, base: AppConfig, instrument: str):
     """A fresh config narrowed to one instrument, collapsed to one session."""
     cfg = copy.deepcopy(base)
@@ -881,6 +914,75 @@ def _finish(cfg: AppConfig, session: StrategyConfig) -> None:
         applier(session)
     else:
         session.engine_options = settings.to_options()
+
+
+# ==========================================================================
+# Shared by the tools
+# ==========================================================================
+def load_bars(rc, instruments, start, end):
+    """Every bar a grid needs, loaded once.
+
+    They must cover every instrument in the GRID, not just the first
+    combination's: the bars are shared by every configuration, and
+    `MultiEngine` routes each bar to the session that trades it, so a run only
+    ever sees its own market.
+
+    Lives here rather than in one of the tools because two of them load bars
+    the same way, and the day those two disagreed would be the day a
+    walk-forward silently measured a different market from the optimisation it
+    was checking.
+    """
+    from .backtest import load_instrument_bars, make_clock
+    from .logger import RbeaLogger
+    app = copy.deepcopy(rc.app)
+    app.backtest.dbn_paths = rc.data_paths()
+    names = [n for n in (instruments or []) if n]
+    if names and app.instruments:
+        app.instruments = {n: rc.app.instruments[n] for n in names
+                           if n in rc.app.instruments}
+    return load_instrument_bars(
+        app, make_clock(app), start=start, end=end,
+        logger=RbeaLogger(level=0),
+        instruments=(names if names and app.instruments else None))
+
+
+def show_value(spec: ParamSpec, value) -> str:
+    """One value, spelled the way this axis prints it."""
+    shown = spec.show(value)
+    return f"{shown:g}" if isinstance(shown, float) else str(shown)
+
+
+def suggestions(spec: ParamSpec) -> str:
+    if not spec.values:
+        return "(no default — give your own)"
+    return ", ".join(show_value(spec, v) for v in spec.values)
+
+
+def describe_catalog(rc, specs: Mapping[str, ParamSpec]) -> str:
+    """The numbered list of everything that can be optimised, as text.
+
+    Returned rather than printed so every tool shows the identical list — the
+    catalogue is the user-facing vocabulary, and two tools disagreeing about it
+    would be worse than either of them being wrong.
+    """
+    session = next(iter(rc.app.enabled_sessions()), rc.app.strategy)
+    lines = [f"  SETTINGS AVAILABLE — {rc.engine}   ({rel_path(rc.path)})",
+             "  " + "-" * 96,
+             f"  {'#':>3}  {'SETTING':<28}{'NOW':<18}SUGGESTED VALUES",
+             "  " + "-" * 96]
+    group = None
+    for i, (key, spec) in enumerate(specs.items(), 1):
+        if spec.group != group:
+            group = spec.group
+            lines.append(f"  {'':>3}  {group.upper()}")
+        now = spec.current(session, rc.app)
+        now = f"{now:g}" if isinstance(now, float) else str(now)
+        lines.append(f"  {i:>3}  {key:<28}{now[:17]:<18}"
+                     f"{suggestions(spec)[:48]}")
+    lines.append("  " + "-" * 96)
+    lines.append("  Anything not chosen keeps the value your config file "
+                 "gives it.")
+    return "\n".join(lines)
 
 
 # ==========================================================================

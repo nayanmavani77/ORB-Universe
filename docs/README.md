@@ -40,11 +40,15 @@ python tools/backtest.py --engine orb            # one backtest
 python tools/sweep.py    --engine orb --dry-run  # size a sweep first
 python tools/sweep.py    --engine orb            # run it
 python tools/optimize.py --engine orb            # optimise settings you pick
+python tools/walk_optimize.py --engine orb       # ... and test it out of sample
 ```
 
 Every tool works for every engine and reads that engine's own `config.yaml`.
 `tools/optimize.py` reads `optimize.yaml` at the project root — one section per
 engine, the settings you want varied and the values to try.
+`tools/walk_optimize.py` reads the same section and walks it forward: optimise
+the previous `fit` window, trade the best settings through the next `step`
+window, repeat. Its numbers are the out-of-sample ones.
 `tools/sweep.py` runs the grid the engine declares; `tools/optimize.py` runs
 the grid you declare — `--list` shows what it can vary.
 

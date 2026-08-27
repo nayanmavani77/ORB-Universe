@@ -41,10 +41,18 @@
 #      engine   opt.<option>   — that engine's own options, e.g.
 #                               opt.sl_range_mult, opt.direction (orb_reverse)
 #
+#  THE SAME SECTION DRIVES THE WALK-FORWARD TEST
+#      python tools/walk_optimize.py --engine orb
+#
+#  which optimises the previous `fit` window, trades the best settings through
+#  the next `step` window, and repeats to the end of the data. The grid you
+#  optimise is the grid you walk forward, so it is written down once. See the
+#  `fit:` / `step:` keys at the bottom of each section.
+#
 #  ON THE COMMAND LINE
 #    -p NAME=V1,V2      overrides one setting from this file, for one run
 #    --plan other.yaml  reads a different file instead of this one
-#    --file is not needed: this file is the default
+#    --no-plan          ignores this file for one run
 # ===========================================================================
 
 
@@ -82,6 +90,22 @@ orb:
   min_trades: 0               # hide thinner configurations than this
   save_trades: false          # a trades CSV per combination
 
+  # ---- the walk-forward test  (tools/walk_optimize.py) --------------------
+  # Optimise the previous `fit` window, trade the best settings through the
+  # next `step` window, repeat to the end of the data. Same grid as above —
+  # written down once, so the thing you optimise is the thing you test.
+  # 14d / 2w / 3m / 1y — days, weeks, calendar months, calendar years.
+  fit:        3m              # how much history each choice is made on
+  step:       2w              # how long that choice is then traded
+  select:     net_profit      # what "best" means in the fit window
+  # anchored: true            # grow the fit window instead of sliding it
+  # top_k:    3               # trade the best 3 together, not just the best
+  #
+  # `min_trades` above is shared, and means more in the walk than it does in
+  # the ranking: it is how many trades a combination needs in the FIT window
+  # to be eligible at all. Left at 0, a configuration that took two lucky
+  # trades wins the window. The walk uses 5 unless this line says otherwise.
+
 
 # ===========================================================================
 #  orb_reverse  —  fade the breakout; the stop is a multiple of the range
@@ -101,8 +125,13 @@ orb_reverse:
 
   out_dir:    backtest/orb_reverse/optimize/            # null -> backtest/orb_reverse/optimize/
   # Lots are fixed, so a 2.0x stop multiplier risks 4x the money of a 0.5x one
-  # per trade: net P&L is NOT comparable down that column. avg_r is.
+  # per trade: net P&L is NOT comparable down that column. avg_r is — and for
+  # the same reason it is what a walk-forward over this grid should select on.
   sort:       avg_r
   top:        25
   min_trades: 0
   save_trades: false
+
+  fit:        3m
+  step:       2w
+  select:     avg_r

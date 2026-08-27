@@ -446,6 +446,114 @@ Two things the table cannot say for you:
 
 ---
 
+## 5d. Walk-forward — optimise the past, trade the next stretch, repeat
+
+An optimisation tells you the best settings *for the period you optimised*.
+Part of what made them best is luck that will not repeat. Walk-forward measures
+what the procedure would actually have earned:
+
+```
+for each step through the history:
+    FIT    look only at the window BEFORE this one, rank the grid, take the best
+    TEST   trade that choice through the next window, and record it
+```
+
+Every recorded trade happens on data the choice never saw.
+
+```powershell
+python tools\walk_optimize.py --engine orb --fit 3m --step 2w --dry-run
+python tools\walk_optimize.py --engine orb --fit 3m --step 2w
+```
+
+`--fit` is how much history each choice is made on; `--step` is how long that
+choice is then traded before re-optimising. Both take `14d`, `2w`, `3m`, `1y` —
+days, weeks, calendar months, calendar years. So `--fit 8w --step 2w` optimises
+the last eight weeks, trades the next two, and repeats to the end of the data.
+
+**It chooses between the settings in `optimize.yaml`** — the same section, the
+same `-p` overrides, so the grid you optimise is the grid you test. The walk
+itself can live in that section too:
+
+```yaml
+orb:
+  risk_reward:            [1, 1.5, 2, 2.5, 3]
+  breakeven:              ["off", 1.0, 1.5]
+
+  fit:        3m            # how much history each choice is made on
+  step:       2w            # how long that choice is then traded
+  select:     net_profit    # what "best" means in the fit window
+  min_trades: 5             # trades needed in the fit window to be eligible
+  # anchored: true          # grow the fit window instead of sliding it
+  # top_k:    3             # trade the best 3 together, not just the best
+```
+
+| flag | what it does |
+|---|---|
+| `--fit PERIOD` | how much history to optimise on (default `3m`) |
+| `--step PERIOD` | how long to trade each choice (default `2w`) |
+| `--anchored` | fit window grows from day one instead of sliding |
+| `--select METRIC` | what "best" means: `net_profit`, `avg_r`, `sharpe`, `profit_factor`, … |
+| `--min-trades N` | eligibility floor in the fit window (default `5`) |
+| `--top-k K` | trade the best K together; above 1 the account holds K positions |
+| `--no-baseline` | skip the control run of your config's own settings |
+| `-p NAME=V1,V2` | override one setting from `optimize.yaml` |
+| `--dry-run` | print the windows and the grid size, then stop |
+
+### Reading the result
+
+Four blocks come out. The first is the one that matters:
+
+```
+  WALK FORWARD       net 46,499 | max DD 1,872 (1.4%) | PF 8.02 | 43 trades
+
+  the controls it has to beat
+  YOUR CONFIG        net 34,261 | ...   the settings you already have
+  AVERAGE OF ALL     net 29,525 | ...   picking from the grid at random
+  BEST IN HINDSIGHT  net 50,231 | ...   the best single row, chosen by looking
+                                        at the answer — not achievable
+```
+
+If the walk cannot beat **YOUR CONFIG**, the optimisation is not earning its
+keep. If it cannot beat **AVERAGE OF ALL**, the selection is adding nothing at
+all. The gap to **BEST IN HINDSIGHT** is the part of a plain optimisation's
+result that was selection rather than edge.
+
+Then window by window — what was chosen, what it made in the fit window and
+what it then made out of sample — and finally the table worth the whole
+exercise:
+
+```
+  WHAT WAS CHOSEN, AND HOW OFTEN   (6 window(s) traded)
+    risk_reward                 3.0 x6
+    breakeven                   off x5, 1R x1
+    max_trades_per_session      0 x6
+```
+
+A setting that lands on the same value window after window is describing the
+market — that is a setting worth fixing in `config.yaml`. One that lands
+somewhere new every window is describing the noise in its fit window, and the
+fact that it "optimised" to a value means nothing.
+
+Results land in `backtest\<engine>\walk_forward\_summary\`: `windows.csv`,
+`oos_trades.csv`, `oos_equity.csv` (the only equity curve here you could have
+earned) and `chosen_settings.csv`.
+
+### Cost
+
+Each combination runs **once** over the whole history and every window is a
+slice of its trades, so twenty windows over a hundred combinations costs a
+hundred backtests, not two thousand. That is exact rather than approximate:
+lots are fixed and sessions are independent, so a trade's P&L cannot depend on
+what happened before it. `tests/test_walkforward.py` proves it by running a
+window for real and requiring every figure to match the slice.
+
+> **Not to be confused with `tools/walk_forward.py`**, which is an older,
+> single-purpose study of one hypothesis on the reversal engine (re-fit to
+> recent losers and reverse them). `walk_optimize.py` is the general tool: any
+> engine, any settings, any periods.
+
+---
+
 ## 5b. Getting data for a new instrument
 
 Databento bills by volume, and `stype_in: parent` returns **every** contract

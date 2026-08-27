@@ -58,8 +58,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pandas as pd                                              # noqa: E402
 
 from orb import optimize as opt                                  # noqa: E402
-from orb.backtest import (load_instrument_bars, make_clock,      # noqa: E402
-                          run_backtest)
+from orb.backtest import run_backtest                            # noqa: E402
 from orb.logger import RbeaLogger                                # noqa: E402
 from orb.outputs import sweep_dir                                # noqa: E402
 from orb.report import trades_dataframe                          # noqa: E402
@@ -68,17 +67,14 @@ from orb.runconfig import RunConfig, available                   # noqa: E402
 RULE = "=" * 100
 
 
-def _rel(path: str) -> str:
-    """A path to print. Falls back to the absolute one.
-
-    `os.path.relpath` RAISES on Windows when the two paths are on different
-    drives, so a config on D: printed from a tool run on C: killed the run
-    before it started — while formatting a banner line.
-    """
-    try:
-        return os.path.relpath(path)
-    except ValueError:
-        return os.path.abspath(path)
+#: One definition each, in orb/optimize.py, so this tool and
+#: tools/walk_optimize.py cannot drift apart on any of them — the catalogue is
+#: the user-facing vocabulary, and two tools disagreeing about it would be
+#: worse than either being wrong.
+_rel = opt.rel_path
+_show = opt.show_value
+_suggestions = opt.suggestions
+_load_bars = opt.load_bars
 
 _BARS = None
 _ITEMS = None
@@ -109,27 +105,6 @@ def _init_worker(engine, cfg_path, selection, start, end, data, instruments,
     _BARS = _load_bars(rc, instruments, start, end)
 
 
-def _load_bars(rc, instruments, start, end):
-    """Every bar the grid needs, loaded once.
-
-    They must cover every instrument in the GRID, not just the first
-    combination's: the bars are shared by all of them, and `MultiEngine` routes
-    each bar to the session that trades it, so a run only ever sees its own
-    market.
-    """
-    import copy
-    app = copy.deepcopy(rc.app)
-    app.backtest.dbn_paths = rc.data_paths()
-    names = [n for n in (instruments or []) if n]
-    if names and app.instruments:
-        app.instruments = {n: rc.app.instruments[n] for n in names
-                           if n in rc.app.instruments}
-    return load_instrument_bars(
-        app, make_clock(app), start=start, end=end,
-        logger=RbeaLogger(level=0),
-        instruments=(names if names and app.instruments else None))
-
-
 def _run_one(idx: int):
     """One combination. Never raises: a configuration that fails is reported
     as a failed row, so the grid it belongs to is still the grid that was
@@ -148,38 +123,10 @@ def _run_one(idx: int):
 # ==========================================================================
 # Choosing what to optimise
 # ==========================================================================
-def _show(spec, value):
-    """One suggested value, as the picker prints it."""
-    shown = spec.show(value)
-    if isinstance(shown, float):
-        return f"{shown:g}"
-    return str(shown)
-
-
-def _suggestions(spec) -> str:
-    if not spec.values:
-        return "(no default — give your own)"
-    return ", ".join(_show(spec, v) for v in spec.values)
-
-
 def print_catalog(rc, specs) -> None:
     """The numbered list of everything that can be optimised."""
-    session = next(iter(rc.app.enabled_sessions()), rc.app.strategy)
-    print(f"\n  SETTINGS AVAILABLE — {rc.engine}   "
-          f"({_rel(rc.path)})")
-    print("  " + "-" * 96)
-    print(f"  {'#':>3}  {'SETTING':<28}{'NOW':<18}SUGGESTED VALUES")
-    print("  " + "-" * 96)
-    group = None
-    for i, (key, spec) in enumerate(specs.items(), 1):
-        if spec.group != group:
-            group = spec.group
-            print(f"  {'':>3}  {group.upper()}")
-        now = spec.current(session, rc.app)
-        now = f"{now:g}" if isinstance(now, float) else str(now)
-        print(f"  {i:>3}  {key:<28}{now[:17]:<18}{_suggestions(spec)[:48]}")
-    print("  " + "-" * 96)
-    print("  Anything not chosen keeps the value your config file gives it.")
+    print()
+    print(opt.describe_catalog(rc, specs))
 
 
 def _ask_line(prompt: str) -> str:
