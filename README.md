@@ -650,6 +650,15 @@ in the longest streaks, the long/short split, average duration and commission to
 cannot: what one setting is worth *averaged over every other setting*, which is
 a far better guide than whichever single row happened to come first.
 
+Every run also writes **`report.html`** beside the CSVs — one self-contained
+file, no assets, nothing fetched from the network: the results table (sortable
+by clicking any column, filterable by typing), a histogram of net P&L across
+the whole grid, a panel per setting showing what each of its values was worth
+averaged over everything else, and the best three combinations in full with
+their trades. It is the page to read before believing a ranking, because it
+shows whether the grid made money or only its best corner. `--no-report` skips
+it.
+
 `--dry-run` prints the count before anything runs — worth doing every time,
 because the count is the product of every list and grows faster than it looks —
 and `--min-trades` hides the thin configurations that otherwise top every

@@ -428,12 +428,36 @@ than which single row happened to win.
 | `--min-trades 20` | hide thin configurations — three trades can top any ranking |
 | `-i gc,es` | run the whole grid on each instrument |
 | `--trades` | write a trades CSV per combination |
+| `--no-report` | skip the HTML report |
 | `--plan FILE` | read FILE instead of `optimize.yaml` (`.yaml` or `.json`) |
 | `--no-plan` | ignore `optimize.yaml` for this run |
 | `--save-plan FILE` | write this selection out; `.yaml` is ready to paste into `optimize.yaml` |
 | `-j N` | worker processes; each loads its own copy of the bars |
 
-Results land in `backtest\<engine>\optimize\_summary\`.
+### The HTML report
+
+Every run writes `report.html` beside the CSVs — one self-contained file, no
+assets, nothing fetched from the network, so it can be mailed or archived and
+opened years later. `--no-report` skips it.
+
+It answers the three things a ranking cannot:
+
+* **Is the grid profitable, or just its best corner?** A histogram of net P&L
+  across every combination. Mass above zero means the settings are shading a
+  result the strategy produces anyway; one tall bar over a red field means the
+  winner is a sample, and the page says so in words.
+* **What was each setting worth on its own** — a panel per setting, with a bar
+  chart of average net P&L at each of its values and the full aggregate table
+  beneath it. A value that wins its own column across the whole grid is worth
+  more than a row that won once.
+* **The best three combinations in full** — every statistic, and their trades.
+
+Plus the whole results table, sortable by clicking any column and filterable by
+typing (sorting is on the raw number, so 1,000,000 never lands before 900), and
+a record of what was optimised and what was held at the config's own values.
+
+Results land in `backtest\<engine>\optimize\`: `report.html`, and
+`_summary\all_results.csv` with every metric for every combination.
 
 Two things the table cannot say for you:
 

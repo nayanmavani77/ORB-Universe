@@ -1056,6 +1056,37 @@ HIGHER_IS_BETTER = {"trades", "win_rate", "net_profit", "profit_factor",
                     "final_balance"}
 
 
+def by_axis(df, axis: str):
+    """What one setting is worth on its own, averaged over everything else.
+
+    The single most useful table in an optimisation: the best ROW may be a
+    fluke of one combination, but a value that wins its own column across every
+    other setting is a value the data actually likes.
+
+    Analysis, not presentation — the console tables, the by-setting CSVs and
+    the HTML report all read it, so it belongs here rather than in one of the
+    tools.
+    """
+    import pandas as pd
+    g = df.groupby(axis)
+    out = pd.DataFrame({
+        "combinations": g.size(),
+        "trades": g["trades"].sum(),
+        "net_profit": g["net_profit"].sum(),
+        "avg_net": g["net_profit"].mean(),
+        "median_net": g["net_profit"].median(),
+        "avg_r": g["avg_r"].mean(),
+        "total_r": g["total_r"].sum(),
+        "median_profit_factor": g["profit_factor"].median(),
+        "avg_win_rate": g["win_rate"].mean(),
+        "avg_sharpe": g["sharpe"].mean(),
+        "worst_dd_pct": g["max_dd_pct"].max(),
+        "max_consec_losses": g["max_consec_losses"].max(),
+        "profitable": g["net_profit"].apply(lambda x: int((x > 0).sum())),
+    })
+    return out.sort_values("total_r", ascending=False)
+
+
 def metrics(result) -> Dict[str, Any]:
     """One finished backtest -> one row of performance statistics.
 

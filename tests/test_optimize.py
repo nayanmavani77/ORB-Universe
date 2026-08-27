@@ -20,10 +20,13 @@ Run:  python -m tests.test_optimize
 """
 from __future__ import annotations
 
+import re
 import sys
 from datetime import datetime, timedelta
 
 sys.path.insert(0, ".")
+
+import pandas as pd                                          # noqa: E402
 
 from orb import optimize as opt                              # noqa: E402
 from orb.backtest import run_backtest                        # noqa: E402
@@ -425,6 +428,130 @@ check("the plan file the tool looks for is the shipped one",
       os.path.basename(opt.default_plan_path()), opt.PLAN_FILE)
 check("and the shipped one parses", isinstance(opt.read_plan("orb"), opt.Plan),
       True)
+
+
+# ==========================================================================
+print("\n--- the HTML report --------------------------------------------------")
+
+from html.parser import HTMLParser                             # noqa: E402
+
+from orb import optreport                                      # noqa: E402
+from orb.report import trades_dataframe                        # noqa: E402
+
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+        "meta", "param", "source", "track", "wbr", "rect", "line", "text"}
+
+
+class _Balance(HTMLParser):
+    """Enough of a parser to catch a tag this file forgot to close."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.bad = [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in VOID:
+            return
+        if self.stack and self.stack[-1] == tag:
+            self.stack.pop()
+        else:
+            self.bad.append(tag)
+
+
+def page(frame, axes_, **over):
+    kwargs = dict(engine="orb", config_path="orb/engines/orb/config.yaml",
+                  period=("2026-01-01", "2026-03-31"), instruments=["gc"],
+                  selection={k: [1, 2] for k in axes_}, held=["lots = 1.0"],
+                  df=frame, axes=axes_, sort="net_profit", currency="USD")
+    kwargs.update(over)
+    return optreport.build_html(**kwargs)
+
+
+# A results frame of the shape the tool really produces.
+rows = []
+for i, (rr, be) in enumerate([(1.0, "off"), (2.0, "off"), (3.0, "off"),
+                              (1.0, "1R"), (2.0, "1R"), (3.0, "1R")]):
+    row = {"run_name": f"RR{rr:g}_{be}", "engine": "orb",
+           "risk_reward": rr, "breakeven": be}
+    row.update({c: 0 for c, _ in opt.METRICS})
+    row.update({"trades": 20 + i, "net_profit": (i - 2) * 1000.0,
+                "win_rate": 50.0 + i, "profit_factor": 1.0 + i * 0.2,
+                "max_dd_money": 500.0 + i, "max_dd_pct": 1.0 + i * 0.1,
+                "avg_r": 0.1 * i, "total_r": 2.0 * i, "sharpe": 0.5 * i,
+                "expectancy": 50.0 * i, "max_consec_wins": 3 + i,
+                "max_consec_losses": 2 + i, "recovery_factor": 1.0 * i})
+    rows.append(row)
+results = pd.DataFrame(rows).sort_values("net_profit", ascending=False)
+AXES = ["risk_reward", "breakeven"]
+
+doc = page(results, AXES)
+q = _Balance()
+q.feed(doc)
+check("every tag the report opens, it closes", (q.bad, q.stack), ([], []))
+check("it is one self-contained file — no asset it could fail to find",
+      re.findall(r'(?:src|href)="(?!#)([^"]+)"', doc), [])
+check("no NaN or None reaches a cell",
+      len(re.findall(r">\s*(?:nan|None|NaN)\s*<", doc)), 0)
+for want in ("What was optimised", "Every combination", "risk_reward",
+             "best corner", "all_results.csv"):
+    check(f"the page says {want!r}", want in doc, True)
+check("every combination is in the table",
+      all(n in doc for n in results["run_name"]), True)
+check("the sort is on the raw value, not the rendered text",
+      'data-v="-2000.0"' in doc or 'data-v="-2000"' in doc, True)
+
+# --- the edge cases a real grid produces ------------------------------
+check("an empty grid still renders a page",
+      "<html" in page(results.iloc[0:0], AXES), True)
+check("so does a grid of one",
+      "<html" in page(results.head(1), AXES), True)
+
+infinite = results.copy()
+infinite.loc[infinite.index[0], "profit_factor"] = float("inf")
+doc_inf = page(infinite, AXES)
+check("an infinite profit factor prints as a symbol, not as the word",
+      "&infin;" in doc_inf or "∞" in doc_inf, True)
+check("and the word never reaches a cell",
+      len(re.findall(r">\s*-?inf\s*<", doc_inf)), 0)
+
+missing = results.copy()
+missing.loc[missing.index[0], "sharpe"] = float("nan")
+check("a missing figure prints as a dash", "&mdash;" in page(missing, AXES),
+      True)
+
+# A setting's VALUE comes from a config file, and a config file is a text
+# file someone can put anything in. It must never become markup.
+nasty = results.copy()
+nasty["breakeven"] = "<script>x</script>"
+nasty.loc[nasty.index[0], "run_name"] = "<img onerror=x>"
+doc_nasty = page(nasty, AXES, held=["lots = <b>1</b>"],
+                 config_path="<script>bad</script>")
+check("a value that looks like markup is escaped, not rendered",
+      "<script>x</script>" in doc_nasty, False)
+check("and so is a run name", "<img onerror=x>" in doc_nasty, False)
+check("and the config path", "<script>bad</script>" in doc_nasty, False)
+check("but it is still shown, escaped", "&lt;script&gt;" in doc_nasty, True)
+
+# --- the winners' trades ----------------------------------------------
+tdf = trades_dataframe(result.trades)
+with_trades = page(results, AXES, trades={results.iloc[0]["run_name"]: tdf})
+check("the best combination's trades are listed",
+      "<table class='trades'>" in with_trades
+      or '<table class="trades">' in with_trades, True)
+check("and a combination whose trades were not kept says so",
+      "Re-run with --trades" in page(results, AXES), True)
+
+check("the report can be written to disk", os.path.exists(
+    optreport.write_report(os.path.join(tempfile.mkdtemp(), "report.html"),
+                           engine="orb", config_path="c.yaml",
+                           period=("a", "b"), instruments=[],
+                           selection={"risk_reward": [1.0]}, held=[],
+                           df=results, axes=["risk_reward"],
+                           sort="net_profit", currency="USD")), True)
 
 
 # ==========================================================================

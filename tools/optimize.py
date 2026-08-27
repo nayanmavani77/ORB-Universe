@@ -58,6 +58,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pandas as pd                                              # noqa: E402
 
 from orb import optimize as opt                                  # noqa: E402
+from orb import optreport                                        # noqa: E402
 from orb.backtest import run_backtest                            # noqa: E402
 from orb.logger import RbeaLogger                                # noqa: E402
 from orb.outputs import sweep_dir                                # noqa: E402
@@ -78,7 +79,7 @@ _load_bars = opt.load_bars
 
 _BARS = None
 _ITEMS = None
-_SAVE_TRADES = False
+_WANT_TRADES = False
 
 
 # ==========================================================================
@@ -95,14 +96,33 @@ def _init_worker(engine, cfg_path, selection, start, end, data, instruments,
     N means the same configuration in the parent and in every worker. The
     parent checks that with every result it receives.
     """
-    global _BARS, _ITEMS, _SAVE_TRADES
-    _SAVE_TRADES = save_trades
+    global _BARS, _ITEMS, _WANT_TRADES
+    _WANT_TRADES = save_trades
     rc = RunConfig.load(engine, cfg_path)
     rc.period["start"], rc.period["end"] = start, end
     if data:
         rc.period["data"] = data
     _ITEMS = opt.build_items(rc, opt.parse_selection(rc, selection))
     _BARS = _load_bars(rc, instruments, start, end)
+
+
+def _remember(keep: list, row: dict, tdf, sort: str) -> None:
+    """Hold on to the best few combinations' trades, and only those.
+
+    `keep` is (sort key, name, trades), pruned to the number the report can
+    show. The comparison follows the same direction the ranking does, so
+    `--sort max_dd_money` keeps the SMALLEST drawdowns rather than the largest.
+    """
+    value = row.get(sort)
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        value = float("-inf")
+    if sort not in opt.HIGHER_IS_BETTER:
+        value = -value
+    keep.append((value, str(row["run_name"]), tdf))
+    keep.sort(key=lambda k: k[0], reverse=True)
+    del keep[optreport.MAX_TRADE_TABLES:]
 
 
 def _run_one(idx: int):
@@ -116,7 +136,7 @@ def _run_one(idx: int):
         row = item.row() | opt.empty_metrics() | {"error": str(exc)[:200]}
         return idx, row, None
     row = item.row() | opt.metrics(result) | {"error": ""}
-    tdf = trades_dataframe(result.trades) if _SAVE_TRADES else None
+    tdf = trades_dataframe(result.trades) if _WANT_TRADES else None
     return idx, row, tdf
 
 
@@ -275,30 +295,9 @@ def _save_plan(path: str, engine: str, specs, selection) -> None:
         fh.write("\n".join(lines) + "\n")
 
 
-def by_axis(df: pd.DataFrame, axis: str) -> pd.DataFrame:
-    """What one setting is worth on its own, averaged over everything else.
-
-    The single most useful table in an optimisation: the best ROW may be a
-    fluke of one combination, but a value that wins its own column across every
-    other setting is a value the data actually likes.
-    """
-    g = df.groupby(axis)
-    out = pd.DataFrame({
-        "combinations": g.size(),
-        "trades": g["trades"].sum(),
-        "net_profit": g["net_profit"].sum(),
-        "avg_net": g["net_profit"].mean(),
-        "median_net": g["net_profit"].median(),
-        "avg_r": g["avg_r"].mean(),
-        "total_r": g["total_r"].sum(),
-        "median_profit_factor": g["profit_factor"].median(),
-        "avg_win_rate": g["win_rate"].mean(),
-        "avg_sharpe": g["sharpe"].mean(),
-        "worst_dd_pct": g["max_dd_pct"].max(),
-        "max_consec_losses": g["max_consec_losses"].max(),
-        "profitable": g["net_profit"].apply(lambda x: int((x > 0).sum())),
-    })
-    return out.sort_values("total_r", ascending=False)
+#: analysis, not presentation — the console tables, the CSVs and the HTML
+#: report all read it, so it lives in the library
+by_axis = opt.by_axis
 
 
 def write_outputs(out: str, df: pd.DataFrame, axes, info: dict) -> str:
@@ -317,7 +316,7 @@ def write_outputs(out: str, df: pd.DataFrame, axes, info: dict) -> str:
 
 # ==========================================================================
 def main() -> int:
-    global _BARS, _ITEMS, _SAVE_TRADES
+    global _BARS, _ITEMS, _WANT_TRADES
     p = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -357,6 +356,8 @@ def main() -> int:
     g.add_argument("--out", default=None, help="where results are written")
     g.add_argument("--trades", action="store_true", default=None,
                    help="write a trades CSV per combination")
+    g.add_argument("--no-report", action="store_true",
+                   help="skip the HTML report")
 
     # These default to None, not to a value, so the plan file's own setting can
     # be told apart from "the flag was not given".
@@ -531,7 +532,10 @@ def main() -> int:
             return 0
 
     # --- run -------------------------------------------------------------
-    _SAVE_TRADES = bool(a.trades)
+    # The worker builds a trades frame when EITHER the user asked for the
+    # CSVs or the report needs the winners' trades.
+    _WANT_TRADES = bool(a.trades) or not a.no_report
+    best_trades: list = []
     print("\n  Loading bars ...", flush=True)
     probe = _load_bars(rc, instruments, start, end)
     n_bars, first, last = len(probe), probe[0].time, probe[-1].time
@@ -544,12 +548,12 @@ def main() -> int:
 
     os.makedirs(out, exist_ok=True)
     trades_dir = os.path.join(out, "trades")
-    if _SAVE_TRADES:
+    if a.trades:
         os.makedirs(trades_dir, exist_ok=True)
 
     rows, done, t0 = [], 0, time.time()
     init = (a.engine, a.config, {k: list(v) for k, v in selection.items()},
-            start, end, rc.period.get("data"), instruments, _SAVE_TRADES)
+            start, end, rc.period.get("data"), instruments, _WANT_TRADES)
     ctx = mp.get_context("spawn")
     with ctx.Pool(a.jobs, initializer=_init_worker, initargs=init) as pool:
         for idx, row, tdf in pool.imap_unordered(_run_one, range(n),
@@ -562,9 +566,16 @@ def main() -> int:
                     "results.")
             rows.append(row)
             if tdf is not None and not tdf.empty:
-                tdf.to_csv(os.path.join(trades_dir,
-                                        f"{items[idx].run_name}.csv"),
-                           index=False)
+                if a.trades:
+                    tdf.to_csv(os.path.join(trades_dir,
+                                            f"{items[idx].run_name}.csv"),
+                               index=False)
+                # The report lists the winners' trades, and which rows those
+                # are is only known at the end — so the best few are kept as
+                # results arrive and the rest are dropped. Keeping all of them
+                # would hold a grid's worth of trade records in memory for the
+                # sake of three tables.
+                _remember(best_trades, row, tdf, a.sort)
             done += 1
             if done % 10 == 0 or done == n:
                 elapsed = time.time() - t0
@@ -627,6 +638,22 @@ def main() -> int:
               f"{_fmt(best['sharpe'], '{:.2f}')} | {best['trades']:.0f} trades "
               f"| max {best['max_consec_wins']:.0f}W / "
               f"{best['max_consec_losses']:.0f}L in a row")
+    if not a.no_report:
+        seed = opt.base_session(rc, instruments[0] if instruments else "")
+        moved = opt.shadowed(selection)
+        report = optreport.write_report(
+            os.path.join(out, "report.html"),
+            engine=a.engine, config_path=_rel(rc.path), period=(start, end),
+            instruments=instruments, selection=selection,
+            held=[f"{k} = {specs[k].current(seed, rc.app)}"
+                  for k in specs if k not in selection and k not in moved],
+            df=df, axes=axes, sort=a.sort, by_axis=by_axis,
+            currency=rc.app.symbol.currency, bars=n_bars,
+            elapsed_min=(time.time() - t0) / 60,
+            trades={name: tdf for _v, name, tdf in best_trades},
+            specs=specs)
+        print(f"\n  REPORT  {_rel(report)}")
+
     print(f"\n  Wrote {os.path.join(_rel(summary), 'all_results.csv')} "
           f"and the by-setting tables.")
     print("  Net P&L is not comparable across `lots` or a stop-distance axis; "
