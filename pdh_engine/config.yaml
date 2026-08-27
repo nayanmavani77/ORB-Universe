@@ -1,0 +1,782 @@
+# ===========================================================================
+#  ENGINE: orb_reverse
+#  fade the opening-range breakout
+#
+#  THIS FILE IS THE COMPLETE CONFIGURATION FOR THIS ENGINE.
+#  There is no parent config. Instrument, data, account, fill assumptions,
+#  news dates, sessions and the sweep grid are all here. Open this one file
+#  and you can see everything a run of this engine will use.
+#
+#      python tools/backtest.py --engine orb_reverse      one backtest
+#      python tools/sweep.py    --engine orb_reverse      the whole sweep
+#
+#  Running engines TOGETHER
+#  ------------------------
+#  Name several and their sessions merge onto one account:
+#
+#      python tools/backtest.py --engine orb,orb_reverse
+#      python run_live.py       --engine orb,orb_reverse
+#
+#  Each session runs the engine of the file it is written in, so nothing has
+#  to be restated. The shared blocks below — INSTRUMENT, DATA, BACKTEST, MT5
+#  and the CLOCK — must MATCH in every engine config taking part, because a
+#  run has one account, one instrument and one data feed. A mismatch is
+#  reported with the field and both values rather than silently resolved.
+#
+#  Sections
+#  --------
+#    ENGINE      which engine this file drives (must match the folder name)
+#    CLOCK       what time zone the session times are written in
+#    SESSIONS    WHICH windows to trade, and which are ON or OFF
+#    DEFAULTS    HOW to trade — shared by every session in this file
+#    NEWS DAYS   which calendar dates to avoid or target
+#    INSTRUMENT / DATA / BACKTEST / MT5   the shared blocks
+#    PERIOD      backtest dates and where output goes
+#    SWEEP       the lists tools/sweep.py combines
+# ===========================================================================
+
+
+# ===========================================================================
+# 0  ENGINE
+# ===========================================================================
+# Every session below runs this engine unless the session names another.
+# That per-session override is how one file drives a mixed run.
+engine: pdh
+
+
+# ===========================================================================
+# 1  CLOCK
+# ===========================================================================
+# Every time in this file is BROKER / SERVER time — the same clock the EA
+# reads. Databento timestamps are UTC, so this is how the two line up.
+#
+# Name a zone (DST-aware) or give a fixed offset. Naming the zone is safer:
+# a fixed offset drifts by an hour for ~5 months a year, because 13:30 UTC is
+# 09:30 in New York during EDT but 08:30 during EST.
+server_timezone: "America/New_York"     # set to null to use the offset below
+server_utc_offset_hours: 0              # ignored while server_timezone is set
+
+# ===========================================================================
+# 1b  INSTRUMENTS  —  WHAT to trade
+# ===========================================================================
+# One entry per tradeable instrument. Four lines each:
+#
+#   signal          the Databento parent symbol the SIGNAL is built from
+#   mt5             the symbol in YOUR terminal the ORDER is sent to
+#   value_per_point money per 1.0 of price movement, per 1.0 lot
+#   data            bar files for the backtest
+#
+# `signal` and `mt5` are deliberately separate. The strategy reads CME futures
+# and the order goes to a CFD, and the two quote tens of dollars apart —
+# XAUUSD sits about $56 below GC. `translate_levels` (default true) carries the
+# SL and TP across as DISTANCES from the real fill, never as absolute levels.
+#
+# Every session below names one with `instrument:`. Sessions on DIFFERENT
+# instruments MAY share a clock window — GC New York and ES New York are the
+# same hours by definition — and each instrument holds its own position, on one
+# shared account balance. Two sessions on the SAME instrument still may not
+# overlap: they would fight over one position slot.
+#
+# Everything else — digits, tick size, volume limits — is read from MT5 when
+# live and overrides whatever is set here, so adding an instrument really is
+# just these four lines.
+#
+# From the terminal:
+#   --instruments gc,es       trade only these this run
+#   python tools\mt5_check.py --deals    check the mapping reaches the terminal
+instruments:
+
+  # `value_per_point` and the `volume_*` rules were read from the terminal with
+  #   python tools\mt5_check.py --suggest XAUUSDm,US500m,USTECm
+  # Re-run that if you change broker or account type: how much a point pays and
+  # what lot sizes are legal are the BROKER's, not the exchange's.
+  #
+  # Note what is deliberately NOT copied from the terminal: `digits`, `point`
+  # and `tick_size`. Those describe how PRICES are rounded, and the backtest
+  # prices CME futures, not the broker's CFD. XAUUSDm quotes 3 decimals while
+  # GC futures quote 2 — copying the 3 in moves every stop by a tenth of a cent
+  # and the backtest stops matching the recorded results. Live reads all three
+  # from MT5 at start-up regardless, so setting them here buys nothing.
+
+  gc:
+    signal: "GC.FUT"              # CME gold futures — where the signal comes from
+    mt5:    "XAUUSD"             # the symbol in your terminal — where it trades
+    value_per_point: 100.0        # 1 lot = 100 oz, so $100 per $1 move
+    data:   ["data/gc_1m_merged.parquet"]
+    volume_min:  0.01
+    volume_step: 0.01
+    volume_max:  200
+
+  es:
+    signal: "ES.FUT"              # CME E-mini S&P 500
+    mt5:    "SP500.r"
+    value_per_point: 1.0          # this broker's CFD is $1/point, NOT the
+                                  # CME contract's $50 — see the note below
+    data:   ["data/es_1m.parquet"]
+    volume_min:  0.14             # an unusual minimum: the backtest needs it
+    volume_step: 0.01             # or it sizes trades MT5 would round up
+    volume_max:  1000
+
+  nq:
+    signal: "NQ.FUT"              # CME E-mini Nasdaq 100
+    mt5:    "NAS100.r"
+    value_per_point: 1.0          # again the broker's CFD, not NQ's $20
+    data:   ["data/nq_1m.parquet"]
+    volume_min:  0.05
+    volume_step: 0.01
+    volume_max:  500
+
+  # WHY THE INDEX FIGURES LOOK SMALL
+  # The signal comes from CME futures; the order goes to a broker CFD. Both are
+  # quoted in the same index points, so the number of points a trade wins is the
+  # same on either. But the MONEY per point is the broker's contract, and this
+  # broker pays $1 per point where the CME contract pays $50 (ES) or $20 (NQ).
+  #
+  # That makes risk wildly uneven at equal lot sizes. Measured on 187 real New
+  # York gold trades, Jan-Aug 2026:
+  #
+  #     XAUUSDm   ~15.1 stop x 100/pt  =  $1,510 risk at 1.00 lot
+  #     USTECm    ~138  stop x   1/pt  =  $  138 risk at 1.00 lot
+  #     US500m    ~ 38  stop x   1/pt  =  $   38 risk at 1.00 lot
+  #
+  # Gold risks 40x what US500m does per lot. Left equal, gold would be ~97% of
+  # the P&L and the indices pure noise. So each session sets its own `lots:`
+  # (section 2) to put roughly the same money at risk on every instrument.
+
+# ===========================================================================
+# 2  SESSIONS  —  WHEN to trade
+# ===========================================================================
+# One entry per window. `enabled` switches each on or off. Enabled windows may
+# not overlap: there is one account and one position at a time.
+#
+# Every session here runs `orb_reverse` unless it names another engine, and
+# each carries its own `engine_options`.
+#
+# MAGIC NUMBERS: these must not collide with the ones in another engine's
+# config if you ever run the two together — the broker tells positions apart
+# by magic. The orb engine uses 202608xx; this one uses 202609xx.
+sessions:
+
+  # ------------------------------------------------------------------------
+  # THIS ENGINE IGNORES THE BARS IN THE RANGE WINDOW.
+  #
+  # Every other engine here builds its level from bars inside the session's own
+  # window: `range_start` starts collecting, `range_end` stops, and the high and
+  # low of what was collected become the level. This one does not. The level is
+  # YESTERDAY'S high and low, known before the day begins, so there is nothing
+  # to collect.
+  #
+  #   range_start   when the session begins
+  #   range_end     when entries OPEN — exactly what it means in every engine
+  #   stop_time     when entries close, and the position is flattened if
+  #                 close_at_stop_time is on
+  #
+  # PUT THE STOP TIME WHERE THE MARKET IS STILL TRADING. A whole-day session
+  # ending at "17:00" never actually reaches its stop time: the last bar of the
+  # day closes at 16:59 and the next arrives at 18:00, by which point a new
+  # session has started and reset the clock. The position is then never
+  # flattened, it rolls into the next day, and because one trade is open the
+  # next day cannot take one either. Measured on H1 that cut a run from 119
+  # trades to 6. "16:55" is five minutes of margin and is what NEW_YORK uses.
+  #
+  # So the two fields keep their ordinary meaning. The only difference is what
+  # happens to the bars between them: the `orb` engines take the high and low
+  # of that window as their level, and this one throws them away and reads the
+  # previous trading day instead. One minute is enough, because nothing is
+  # collected from it — making it longer would only delay the first entry.
+  # The core requires the two times to differ, which is why it is not zero.
+  #
+  # A session is a WINDOW; `instruments:` under it lists which symbols trade
+  # that window. The ROW holds what they share, each CELL what one symbol does
+  # differently, and each cell switches on and off alone. A cell inherits
+  # DEFAULTS -> ROW -> its own lines.
+  # ------------------------------------------------------------------------
+
+  # THE WHOLE ELECTRONIC DAY. No ORB engine can trade this window — it has to
+  # spend the first minutes building a range. This one starts armed.
+  gold_day:
+    enabled: true
+    engine: pdh
+    range_start: "18:00"          # the CME open
+    range_end:   "18:01"          # entries open here; the minute is not used
+    stop_time:   "16:55"          # flat before the day ends — see the note above
+    signal_timeframe: "M5"
+    risk_reward: 1.0
+    close_at_stop_time: true
+    news_mode: "on"
+    breakeven: false
+    max_trades_per_session: 1     # a SESSION field, NOT an engine option
+    engine_options:
+      # Which hours of yesterday make the level.
+      #   cme  18:00-17:00, the whole electronic session. Lands exactly on
+      #        every signal timeframe.
+      #   rth  09:30-16:15, the New York pit hours. Narrower levels, tighter
+      #        stops. EXACT ON M5 AND M15 ONLY: the strategy sees timeframe
+      #        bars, so on M30 and H1 the 16:15 boundary falls mid-bar and the
+      #        level can include minutes past the pit close. The engine warns
+      #        once when that applies.
+      level_window: cme
+
+      # forward = trade the break, reverse = fade it.
+      direction: forward
+
+      # Where the stop goes, measured from yesterday's range HEIGHT so a wide
+      # day gives a wide stop — which is the whole reason for using prior-day
+      # levels instead of a 15-minute opening range.
+      #
+      # ANY FRACTION OF YESTERDAY'S RANGE IS ALLOWED. Write it however you
+      # like — these four all mean the same 20%:
+      #
+      #     r20        0.2        20%        r20p0
+      #
+      # and fractions of a percent work too: r7p5, 0.075, 7.5%.
+      #
+      # Two names are shorthand for particular fractions on a FORWARD trade:
+      #     mid        = 0.5   the midpoint of yesterday's range
+      #     far_side   = 1.0   the opposite level (the level minus the whole
+      #                        range IS the other side)
+      # and one is genuinely different, for a REVERSE trade only:
+      #     sig_bar          beyond the extreme of the bar that broke the level
+      #
+      #   forward (stop sits back INSIDE yesterday's range)
+      #     any fraction, plus the names mid and far_side
+      #
+      #   reverse (stop sits FURTHER OUT, beyond the level just broken)
+      #     any fraction, plus sig_bar
+      #
+      # The two directions are NOT interchangeable. A forward stop on a fade
+      # sits on the wrong side of the entry, which is not a stop but a target
+      # wearing a stop's name — the research script that preceded this engine
+      # did exactly that and reported a 100% win rate. `PdhSettings.validate`
+      # refuses it, and names the placements that are valid for the direction
+      # you chose.
+      stop_mode: r10            # or r20, 0.2, 20%, far_side, r7p5 ...
+    instruments:
+      gc:
+        enabled: false
+        lots: 1.0
+        magic: 20261001
+      es:
+        enabled: true
+        lots: 39.48
+        magic: 20261002
+      nq:
+        enabled: false
+        lots: 10.91
+        magic: 20261003
+
+  # The same levels, traded only in one session's hours. LONDON was the best
+  # of the four windows in the study and NEW_YORK the worst, but on 512
+  # variants with no holdout that ordering is not yet worth trusting.
+  london:
+    enabled: false
+    engine: pdh
+    range_start: "03:00"
+    range_end:   "03:01"
+    stop_time:   "09:30"
+    max_trades_per_session: 1
+    engine_options:
+      level_window: cme
+      direction: forward
+      stop_mode: r25
+    instruments:
+      gc:
+        enabled: true
+        lots: 1.0
+        magic: 20261011
+      es:
+        enabled: false
+        lots: 39.48
+        magic: 20261012
+      nq:
+        enabled: false
+        lots: 10.91
+        magic: 20261013
+
+  # The control arm. Same level, same hours, faded instead of followed. Keep it
+  # switched off for trading and switch it on to compare — that is what it is
+  # for. It cannot share `gold_day`'s hours on the same instrument unless it is
+  # a different engine or a different magic, and it is both.
+  gold_day_fade:
+    enabled: false
+    engine: pdh
+    range_start: "18:00"
+    range_end:   "18:01"
+    stop_time:   "16:55"
+    max_trades_per_session: 1
+    engine_options:
+      level_window: cme
+      direction: reverse
+      stop_mode: r10            # any fraction works here too
+    instruments:
+      gc:
+        enabled: true
+        lots: 1.0
+        magic: 20261021
+      es:
+        enabled: false
+        lots: 39.48
+        magic: 20261022
+      nq:
+        enabled: false
+        lots: 10.91
+        magic: 20261023
+
+
+# ===========================================================================
+# 3  DEFAULTS  —  HOW to trade
+# ===========================================================================
+# The shared rule set. Every session inherits all of it, and any session may
+# override any single option by repeating it in section 2.
+#
+# These are a 1:1 mirror of the MQL5 inputs — the strategy rules themselves are
+# unchanged; this only says which values they run with.
+defaults:
+
+  # --- signal ---
+  signal_timeframe: "M15"         # InpSignalTF — M1 M5 M15 M30 H1 H4 D1
+                                  # the bar that must CLOSE beyond the range
+
+  # --- risk ---
+  sl_mode: mid_range              # InpSLMode: mid_range | full_range
+                                  #   mid_range  — stop at the range midpoint
+                                  #   full_range — stop at the opposite side
+  risk_reward: 2.0                # InpRR — target = this x the stop distance
+  lots: 1.0                       # InpLots
+
+  # --- entries ---
+  require_range_reentry: true     # InpRequireRangeReentry
+                                  # true  — after a trade closes, price must
+                                  #         close back INSIDE the range before
+                                  #         the next breakout is taken
+                                  # false — the very next candle closing
+                                  #         outside the range opens a new trade
+  pullback_entry: false           # InpPullbackEntry
+                                  # false — enter as soon as a bar CLOSES
+                                  #         outside the range (the original)
+                                  # true  — do not enter on the breakout. Wait
+                                  #         for price to come back and TOUCH
+                                  #         the level it broke, and enter
+                                  #         there:
+                                  #           long  -> touch of the range HIGH
+                                  #           short -> touch of the range LOW
+                                  #
+                                  # A touch is enough — the bar need not close
+                                  # at the level — and the entry fires DURING
+                                  # the bar that is still forming, not after it
+                                  # closes.
+                                  #
+                                  # The stop and target are then measured from
+                                  # the level, so `sl_mode` means the same
+                                  # thing but the distances are usually
+                                  # tighter than from a breakout fill.
+                                  #
+                                  # If price never comes back, the session
+                                  # takes no trade. Nothing is carried into the
+                                  # next session.
+                                  #
+                                  # Per session, and per instrument cell:
+                                  #   london:
+                                  #     pullback_entry: true
+                                  #     instruments:
+                                  #       gc: {}
+                                  #       es: {pullback_entry: false}
+                                  #
+                                  # For one run only: --pullback / --no-pullback
+                                  #
+                                  # LIVE: the simulated broker fills exactly at
+                                  # the level; a real one fills at its quote
+                                  # when the touch is seen, which will usually
+                                  # be a little worse. Size that in.
+  breakeven: false                # InpBreakEven
+                                  # false — the stop stays where it was placed
+                                  #         for the life of the trade (the
+                                  #         original behaviour)
+                                  # true  — once the trade is far enough in
+                                  #         front, move the stop to the ENTRY
+                                  #         price. From there only a gap or
+                                  #         slippage through the entry loses.
+                                  #
+                                  # "Far enough" is breakeven_trigger_r below,
+                                  # measured in R — multiples of the risk THIS
+                                  # trade was opened with. It fires at most once
+                                  # per trade; the stop is never dragged again
+                                  # behind price (that would be a trailing stop,
+                                  # a different thing).
+                                  #
+                                  # The stop moves DURING the bar that reaches
+                                  # the trigger, and that bar is then walked for
+                                  # stops — so a bar that runs to the trigger
+                                  # and comes back through the entry closes the
+                                  # trade flat. A bar's four numbers cannot say
+                                  # whether its high or its low came first, so
+                                  # the worse order is assumed.
+                                  #
+                                  # Per session, and per instrument cell:
+                                  #   london:
+                                  #     breakeven: true
+                                  #     instruments:
+                                  #       gc: {}
+                                  #       es: {breakeven: false}
+                                  #
+                                  # For one run only: --breakeven / --no-breakeven
+  breakeven_trigger_r: 1.0        # InpBreakEvenTriggerR
+                                  # How far in front the trade must be before
+                                  # the stop moves to the entry, as a multiple
+                                  # of its own risk. 1.0 is the 1:1 case: the
+                                  # trade is up by exactly what it was risking.
+                                  # Ignored unless breakeven is true.
+                                  # For one run only: --breakeven-trigger
+  max_trades_per_session: 0       # InpMaxTradesPerSession (0 = unlimited)
+  close_at_stop_time: true        # InpCloseAtStopTime — flatten at stop_time.
+                                  # Required when more than one session is on.
+
+  # --- journal ---
+  log_level: normal               # none | normal | verbose
+  log_file: null                  # e.g. "backtest/orb_reverse/journal.log"
+  log_show_time: true             # prefix each line with server time
+
+  # --- identification ---
+  # 202609xx, so it can never collide with the orb engine's 202608xx in a
+  # merged run. Every session below sets its own; this is the fallback a
+  # session inherits when it does not, and it must still be in this engine's
+  # own band. (`runconfig.merge` refuses a run whose magics collide.)
+  magic: 20260900                 # InpMagic — tags this EA's orders in MT5
+  # This engine prefixes it with `order_tag` (default "REV"), so an order
+  # shows as "REV RangeBreak" in the terminal and a forward-direction run
+  # shows as "FWD RangeBreak" — see engines/orb_reverse/settings.py.
+  comment: ""                     # InpComment — extra text after the tag
+                                  #
+                                  # Every order already carries a standard tag:
+                                  #
+                                  #     O | A | #2
+                                  #     ^   ^    ^
+                                  #     |   |    +-- trade number in the session
+                                  #     |   +------- session: A sia, L ondon,
+                                  #     |            N ew York (its first letter)
+                                  #     +----------- strategy: O = breakout,
+                                  #                  R = reverse
+                                  #
+                                  # Anything written here is appended AFTER the
+                                  # tag, and trimmed first if MT5's 31-character
+                                  # limit is reached — the tag is never cut, so
+                                  # it stays readable and splits on `|`.
+                                  # Leave it empty for the tag alone.
+
+# ===========================================================================
+# 4  NEWS DAYS
+# ===========================================================================
+# Calendar dates to avoid, or to trade exclusively.
+#
+# This is the SHARED news calendar — every session inherits it. A session can
+# then treat it differently without repeating a single date (see section 2):
+#
+#   sessions:
+#     asia:     { news_mode: "off" }   # skip these dates
+#     new_york: { news_mode: "on"  }   # trade through them
+#
+# A session may also override one category at a time. Dates are always
+# inherited; only the mode you restate changes.
+#
+# Each category has its own dates and its own mode:
+#   on    - no restriction from this category (its dates are ignored)
+#   off   - never trade this category's dates
+#   only  - trade this category's dates and nothing else
+#
+# Matching is by CALENDAR DATE, never by day of the week. Listing 2026.01.13
+# affects that one date only, not every Tuesday.
+#
+# Dates: single dates and from-to ranges, one per line or comma separated:
+#   dates: |
+#     2026.01.13
+#     2026.03.10-2026.03.12
+#
+# HOW CATEGORIES COMBINE (only matters when you mix modes):
+#   1. OFF IS FINAL. A day listed by ANY off category is never traded — full
+#      stop. It does not matter if that same date also appears in an on
+#      category, in an only category, or in the general bucket below. One off
+#      listing ends the decision for that day.
+#   2. If ANY category is set to only, a day must be listed by at least one of
+#      them to be tradeable.
+#   3. Otherwise the day is tradeable.
+# A category with no dates can never match, so it restricts nothing.
+news:
+
+  core_cpi_mm:
+    mode: "on"
+    dates: |
+      2026-01-13
+      2026-02-13
+      2026-03-11
+      2026-04-10
+      2026-05-12
+      2026-06-10
+      2026-07-14
+      2026-08-12
+
+  unemployment_rate:
+    mode: "on"
+    dates: |
+      2026-01-09
+      2026-02-11
+      2026-03-06
+      2026-04-03
+      2026-05-08
+      2026-06-05
+      2026-07-02
+      2026-08-07
+
+  non_farm_employment_change:
+    mode: "on"
+    dates: |
+      2026-01-09
+      2026-02-11
+      2026-03-06
+      2026-04-03
+      2026-05-08
+      2026-06-05
+      2026-07-02
+      2026-08-07
+
+  ism_manufacturing_pmi:
+    mode: "on"
+    dates: |
+      2026-01-05
+      2026-02-02
+      2026-03-02
+      2026-04-01
+      2026-05-01
+      2026-06-01
+      2026-07-01
+      2026-08-03
+
+  core_pce_price_index_mm:
+    mode: "on"
+    dates: |
+      2026-01-22
+      2026-02-20
+      2026-03-13
+      2026-04-09
+      2026-04-30
+      2026-05-28
+      2026-06-25
+      2026-07-30
+
+  federal_funds_rate:
+    mode: "on"
+    dates: |
+      2026-01-28
+      2026-03-18
+      2026-04-29
+      2026-06-17
+      2026-07-29
+
+  core_ppi_mm:
+    mode: "on"
+    dates: |
+      2026-01-14
+      2026-01-30
+      2026-02-27
+      2026-03-18
+      2026-04-14
+      2026-05-13
+      2026-06-11
+      2026-07-15
+      2026-08-13
+
+  ism_services_pmi:
+    mode: "on"
+    dates: |
+      2026-01-07
+      2026-02-04
+      2026-03-04
+      2026-04-06
+      2026-05-05
+      2026-06-03
+      2026-07-06
+      2026-08-05
+
+# An extra un-categorised bucket. Behaves exactly like a ninth category:
+# put any dates here and set news_trading to on / off / only.
+news_days: ""
+news_trading: "on"
+
+# ===========================================================================
+# 5  INSTRUMENT
+# ===========================================================================
+# Contract details used for price rounding and P&L maths.
+# In LIVE mode these are read from MT5 and override whatever is written here.
+symbol:
+  name: "GC"                      # COMEX gold, 100 troy oz
+  digits: 2
+  point: 0.01
+  tick_size: 0.10                 # GC minimum tick
+  stops_level_points: 0           # SYMBOL_TRADE_STOPS_LEVEL
+  volume_min: 1.0
+  volume_max: 100.0
+  volume_step: 1.0
+  value_per_price_unit: 100.0     # money per 1.0 of price move per 1 lot
+                                  #   GC 100  ($10 per 0.10 tick)
+                                  #   ES 50 | NQ 20 | CL 1000
+                                  #   EURUSD 1 standard lot = 100000
+  currency: "USD"
+
+
+# ===========================================================================
+# 6  DATA
+# ===========================================================================
+databento:
+  # --- CREDENTIALS ---------------------------------------------------------
+  # The Databento API key is NOT in this file. It lives in `.env` at the
+  # project root, which is git-ignored. See .env.example.
+  dataset: "GLBX.MDP3"
+  symbols: "GC.FUT"
+  stype_in: "parent"              # raw_symbol | continuous | parent | instrument_id
+  schema: "ohlcv-1m"              # base bar resolution fed to the engine
+
+  # --- which contract to trade inside a multi-contract file ---
+  # A parent file holds EVERY contract month plus every calendar spread.
+  #   front_month_volume : per trading day, the highest-volume outright
+  #                        contract; the roll only ever moves forward  <- default
+  #   symbol             : one fixed contract, set contract_symbol below
+  #   all                : no selection (single-instrument files only)
+  contract_mode: "front_month_volume"
+  contract_symbol: null           # e.g. "GCZ6" when contract_mode is "symbol"
+  include_spreads: false          # keep GCG6-GCJ6 style spreads (you don't want to)
+  roll_min_volume: 0              # ignore thin contracts when rolling
+
+  # Hour (server time) the futures trading day starts on — the ONLY instant the
+  # contract is allowed to change. 18 = the CME 18:00 New York open, so the
+  # switch lands BETWEEN sessions. Setting this to 0 rolls at midnight, which
+  # cuts through any session spanning midnight and injects the whole calendar
+  # spread (+$33..+$60 on gold) as a price move that never happened.
+  roll_boundary_hour: 18
+
+  # --- used by download_data.py only ---
+  start: "2024-01-01"
+  end:   "2025-01-01"
+  output_dir: "data"
+
+
+# ===========================================================================
+# 7  BACKTEST
+# ===========================================================================
+backtest:
+  # The single merged bar file built by tools/merge_data.py.
+  # Rebuild it after adding new data with:
+  #   python tools/merge_data.py -d "data/gc_ohlcv1m_parent_*.dbn.zst" \
+  #                              -o data/gc_1m_merged.parquet
+  #
+  # Do NOT point this at the "data" DIRECTORY: that would load the raw
+  # .dbn.zst files AND the merged .parquet built from them — the same bars
+  # twice. Name the file, or use an explicit glob.
+  dbn_paths: "data/gc_1m_merged.parquet"
+
+  initial_balance: 100000.0
+
+  # --- fill assumptions ---
+  # All three default to 0, so reported P&L is GROSS — no spread, slippage or
+  # commission. Set them if you want net figures.
+  spread_points: 0.0              # extra points paid on entry (ask - bid)
+  slippage_points: 0.0            # applied against you on entry and on stops
+  commission_per_lot_per_side: 0.0
+  pessimistic_intrabar: true      # if SL and TP are both inside one bar, SL wins
+
+  # --- output ---
+  # null -> backtest/orb_reverse/<run-name>/, the standard layout every tool uses.
+  # A literal path here overrides it for every run from this file; prefer
+  # `--out somewhere` for a one-off.
+  out_dir: null
+  report_name: "orb_reverse_backtest_report"
+
+
+# ===========================================================================
+#  MetaTrader 5  (live execution only — ignored by the backtester)
+# ===========================================================================
+mt5:
+  symbol: "XAUUSD"                    # the symbol name inside your MT5 terminal
+
+  # --- CREDENTIALS ---------------------------------------------------------
+  # Your MT5 login, password and server are NOT in this file. They live in
+  # `.env` at the project root, which is git-ignored:
+  #
+  #     MT5_LOGIN=12345678
+  #     MT5_PASSWORD=your-password
+  #     MT5_SERVER=ICMarkets-Live12
+  #     MT5_TERMINAL_PATH=C:/Program Files/MetaTrader 5/terminal64.exe
+  #     DATABENTO_API_KEY=db-xxxxxxxx
+  #
+  # Copy `.env.example` to `.env` and fill it in. This config file is tracked
+  # in git — anything written here is committed and pushed.
+
+  deviation_points: 20            # max slippage allowed on a market order
+  dry_run: false                   # true = log the order, do NOT send it
+
+  # The signal is computed on the Databento instrument (CME GC) and executed on
+  # the MT5 symbol above (spot XAUUSD). The two track each other but quote tens
+  # of dollars apart, so a price LEVEL from the feed means nothing as an order
+  # level on the broker - only the DISTANCES transfer.
+  #   true  -> SL and TP are placed as distances measured from the REAL fill
+  #            price, so risk is exactly what the signal asked for wherever the
+  #            order happened to fill. Use this whenever the two symbols differ.
+  #   false -> SL and TP are the feed's absolute levels. Correct ONLY when the
+  #            MT5 symbol is the very instrument the bars came from.
+  translate_levels: true
+
+# ===========================================================================
+# 8  PERIOD  —  backtest dates and output
+# ===========================================================================
+period:
+  start: "2026-01-01"
+  end:   "2026-08-13"
+
+  data: null
+
+  # null -> backtest/orb_reverse/<run-name>/
+  out_dir: null
+
+
+# ===========================================================================
+# 9  SWEEP  —  the lists tools/sweep.py combines
+# ===========================================================================
+#     python tools/sweep.py --engine orb_reverse --dry-run
+sweep:
+  # The same grid `tools/pdh_pdl.py` swept, so a sweep here can be checked
+  # against that study rather than taken on trust.
+  #
+  # FULL is the whole electronic day, 18:00-17:00 — a window no ORB engine can
+  # use, because an opening range has to be built first. Here the level is
+  # already known when the day opens, so the engine can trade all of it.
+  sessions:        [FULL, ASIA, LONDON, NEW_YORK]
+  timeframes:      [M5, M15, M30, H1]
+  news:            [include, skip]
+  risk_reward:     [1, 1.5, 2, 3]
+
+  # Which hours of yesterday make the level. `cme` lands exactly on every
+  # timeframe; `rth` is exact on M5 and M15 only — see the note in
+  # engine_options below.
+  level_windows:   [cme, rth]
+
+  # Keep BOTH. "forward" alone cannot tell you whether the level matters or
+  # the stop distance does, and "reverse" alone cannot either. In the study
+  # that produced this engine, forward was profitable in 91.6% of variants and
+  # reverse in 28.1% — but a randomly shifted level earned most of forward's
+  # return, so this axis is still the open question.
+  directions:      [forward, reverse]
+
+  # Stop placement, measured from yesterday's range height. The list covers
+  # both directions; a mode that is illegal for a direction is skipped rather
+  # than raising, so one list can sweep both families in a single run.
+  #   forward: far_side  mid  r25  r50      (stop INSIDE yesterday's range)
+  #   reverse: r10  r25  r50  sig_bar       (stop OUTSIDE it)
+  stop_modes:      [far_side, mid, r25, r50, r10, sig_bar]
+
+  trade_caps:      [1, 2]
+
+  # Break-even trigger, as a multiple of the trade's own risk; `off` disables
+  # it. Measured NEGATIVE on the orb engine (-49.9R on GC), so it starts off
+  # here too — but only the same grid run both ways can say.
+  breakevens:      [off]
+
+  out_dir: null                   # null -> backtest/pdh/sweep/
+  save_trades: false

@@ -204,7 +204,7 @@ sessions:
       gc:
         enabled: false
 
-        lots:  0.01                # ~$1,510 risk on a typical stop
+        lots:  1                # ~$1,510 risk on a typical stop
         magic: 20260803 
         risk_reward: 2.0
         signal_timeframe: "M5"
@@ -220,7 +220,7 @@ sessions:
         max_trades_per_session: 1
       nq:
         enabled: true            # ON once data/nq_1m.parquet exists
-        lots: 0.10               # ~$1,510 risk, to match gold
+        lots: 11               # ~$1,510 risk, to match gold
         magic: 20260805
         risk_reward: 1.5
         sl_mode:  mid_range
@@ -266,7 +266,7 @@ sessions:
     instruments:
       gc:
         enabled: true
-        lots: 0.01
+        lots: 1
         magic: 20260801
         risk_reward: 2.0
         sl_mode: mid_range
@@ -279,7 +279,7 @@ sessions:
         magic: 20260822
       nq:
         enabled: true
-        lots: 0.1
+        lots: 11
         magic: 20260823
         risk_reward: 2.5
         sl_mode: mid_range

@@ -187,7 +187,7 @@ sessions:
     instruments:
       gc:
         enabled: true
-        lots: 0.01
+        lots: 1
         magic: 20260901
         risk_reward: 1.0
         signal_timeframe: "M5"
