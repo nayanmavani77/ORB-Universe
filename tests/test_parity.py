@@ -597,9 +597,9 @@ bars_b = make_day(day, {
 cfg = base_cfg()
 from orb.bars import BarStore                                   # noqa: E402
 from orb.broker import SimBroker                                # noqa: E402
-from orb.strategy import RangeBreakoutStrategy                  # noqa: E402
+from orb.strategy import OrbStrategy                  # noqa: E402
 _b = SimBroker(cfg.symbol, 10000.0)
-_s = RangeBreakoutStrategy(cfg.strategy, _b, BarStore(), RbeaLogger(level=0))
+_s = OrbStrategy(cfg.strategy, _b, BarStore(), RbeaLogger(level=0))
 _r = Resampler(300)
 for _bar in bars_b:
     _b.set_market(_bar.open, _bar.time)

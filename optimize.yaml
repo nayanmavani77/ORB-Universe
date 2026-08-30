@@ -66,15 +66,15 @@ orb:
   # commented out to start with, so a plain `python tools/optimize.py --engine
   # orb` still asks you interactively until you fill this in.
 
-  risk_reward:            [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5]
+  risk_reward:            [1, 2, 3]
   # breakeven:              ["off", 1.0, 1.5]     # trigger in R, or "off"
-  max_trades_per_session: [1, 2, 3, 0]          # 1=R  2=RR  3=RRR  0=unlimited
-  session:                [ASIA, LONDON, NEW_YORK]
-  orb_minutes:            [15]
-  signal_timeframe:       [M1]
-  sl_mode:                [mid_range, full_range]
+  max_trades_per_session: [1, 2, 0]          # 1=R  2=RR  3=RRR  0=unlimited
+  session:                [NEW_YORK]
+  orb_minutes:            [15, 30, 60]
+  signal_timeframe:       [M1, M5, M15]
+  sl_mode:                [mid_range, full_range]  # stop distance is a multiple of the range
   # pullback_entry:         [false, true]
-  news:                   ["on", "off"]         # trade through / skip news days
+  # news:                   ["on", "off"]         # trade through / skip news days
   instrument:             [gc]          # each gets the WHOLE grid
 
   # Costs are worth a run of their own: a setting that only wins at zero
@@ -85,7 +85,14 @@ orb:
   # ---- how the results are reported ---------------------------------------
   # Not settings to vary. Any command-line flag overrides these.
   out_dir:    backtest/orb/optimize/            # null -> backtest/orb/optimize/
-  sort:       net_profit      # any results column: avg_r, sharpe, profit_factor...
+  # avg_r, not net_profit: `sl_mode` is in the grid above, lots are fixed, and
+  # full_range is roughly twice the stop distance of mid_range — so it risks
+  # roughly twice the money on every trade. Money cannot compare those two
+  # columns; measured over 108 combinations, ranking on net_profit chose
+  # full_range in 20 of 31 windows and avg_r chose mid_range in 26 of 31. That
+  # is the metric picking a bet size, not an edge. Same reason orb_reverse
+  # below sorts on avg_r. (Drop sl_mode from the grid and net_profit is fine.)
+  sort:       avg_r           # any results column: net_profit, sharpe, profit_factor...
   top:        25              # rows printed to the terminal
   min_trades: 0               # hide thinner configurations than this
   save_trades: false          # a trades CSV per combination
@@ -95,11 +102,39 @@ orb:
   # next `step` window, repeat to the end of the data. Same grid as above —
   # written down once, so the thing you optimise is the thing you test.
   # 14d / 2w / 3m / 1y — days, weeks, calendar months, calendar years.
+  # 3m / 2w, not 2w / 1w: a two-week fit window on one session held a median of
+  # 9 trades (minimum 6). Choosing the best of 108 combinations — 2,160 with
+  # the grid above — on nine trades is choosing noise, and the stability table
+  # said so: every axis came out near-uniform, which is this tool's own
+  # definition of a setting describing its fit window rather than the market.
   fit:        3m              # how much history each choice is made on
   step:       2w              # how long that choice is then traded
-  select:     net_profit      # what "best" means in the fit window
-  # anchored: true            # grow the fit window instead of sliding it
-  # top_k:    3               # trade the best 3 together, not just the best
+  select:     avg_r           # what "best" means in the fit window (see `sort`)
+  #
+  # THE SELECTION RULES `select:` accepts
+  #   avg_r        biggest edge per trade. The default.
+  #   t_stat       the edge most likely to be REAL rather than luck:
+  #                mean(R) / sd(R) x sqrt(n). The sqrt(n) is the point —
+  #                10 trades averaging +0.50 R is a weaker claim than 60
+  #                averaging +0.20 R, and avg_r ranks those the wrong way up.
+  #   sharpe       the smoothest ride, not the biggest edge.
+  #   net_profit   the most money. NOT comparable across a setting that
+  #                changes trade size or stop distance — see `sort` above.
+  #   also total_r, profit_factor, recovery_factor, win_rate, trades
+  #
+  # Measured on this data, none of them beat another by more than the noise:
+  # t_stat was the best rule over 2026 and the WORST over 2023-25, and every
+  # result sat inside one standard error of zero. Change it to ask a
+  # question, not because one of them won a backtest.
+  #
+  # anchored: true            # grow the fit window instead of sliding it, so
+  #                           # nothing is ever forgotten. Steadier choices;
+  #                           # 2023 still votes on what you trade in 2025.
+  # top_k:    3               # trade the best 3 together instead of the best
+  #                           # one — the usual defence against a single lucky
+  #                           # pick. It is a DIFFERENT ACCOUNT: 3 positions
+  #                           # can be open at once, so size each at 1/3 to
+  #                           # risk the same money.
   #
   # `min_trades` above is shared, and means more in the walk than it does in
   # the ranking: it is how many trades a combination needs in the FIT window
@@ -112,17 +147,51 @@ orb:
 # ===========================================================================
 orb_reverse:
 
-  # opt.sl_range_mult:      [0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
-  # opt.direction:          [reverse, forward]   # keep BOTH — forward is the
-  #                                              # control arm. Without it a
-  #                                              # profitable fade cannot be
-  #                                              # told apart from a stop
-  #                                              # distance that simply suits
-  #                                              # the market.
-  # risk_reward:            [1, 1.5, 2, 2.5, 3]
-  # max_trades_per_session: [1, 2, 3]
-  # session:                [ASIA, LONDON, NEW_YORK]
+  # ---- the settings to vary -----------------------------------------------
+  # The same shape as the orb section above. Two differences matter, and both
+  # come from what this engine IS rather than from taste.
 
+  # 1. THE STOP. `sl_mode` is deliberately absent: this engine ignores it and
+  #    sets its stop to `sl_range_mult x range height` instead
+  #    (orb/engines/orb_reverse/strategy.py). Listing sl_mode here would
+  #    double every count below and change nothing — a dead axis is worse than
+  #    a missing one, because the report shows it winning half its column.
+  opt.sl_range_mult:      [0.5, 0.75, 1.0, 1.5]   # also 0.25 and 2.0
+
+  # 2. THE CONTROL ARM. Keep BOTH directions. `reverse` fades the breakout;
+  #    `forward` is the same machinery trading WITH it, on the same stop. A
+  #    profitable fade with no forward arm beside it cannot be told apart from
+  #    a stop distance that simply suits this market — which is exactly what
+  #    the PDH research turned out to be. It doubles the run; it is worth it.
+  opt.direction:          [reverse, forward]
+
+  risk_reward:            [1, 2, 3]
+  max_trades_per_session: [1, 2, 0]             # 1=R  2=RR  3=RRR  0=unlimited
+  session:                [NEW_YORK]            # ASIA, LONDON, NEW_YORK
+  orb_minutes:            [15, 30, 60]
+  signal_timeframe:       [M5, M15]             # also M1, M30, H1
+  instrument:             [gc]                  # each gets the WHOLE grid
+
+  #   4 x 2 x 3 x 3 x 1 x 3 x 2 x 1  =  432 combinations. --dry-run prints it.
+  #   To cut it: drop a signal_timeframe first (it is the axis the stability
+  #   table is least likely to settle on), then an orb_minutes. Cut
+  #   opt.direction last — it is the control, not a candidate.
+
+  # ---- available, and off by default --------------------------------------
+  # opt.sl_anchor:          [range, mirror]     # `mirror` risks what the
+  #                                             # original trade risked instead
+  #                                             # of a multiple of the range
+  # breakeven:              ["off", 1.0, 1.5]   # trigger in R, or "off"
+  # pullback_entry:         [false, true]
+  # require_range_reentry:  [true, false]
+  # close_at_stop_time:     [true, false]
+  # news:                   ["on", "off"]       # trade through / skip news days
+  # spread_points:          [0, 1, 2]           # worth a run of its own: a
+  # slippage_points:        [0, 1]              # setting that only wins at zero
+  #                                             # spread is not a setting, it is
+  #                                             # an artefact
+
+  # ---- how the results are reported ---------------------------------------
   out_dir:    backtest/orb_reverse/optimize/            # null -> backtest/orb_reverse/optimize/
   # Lots are fixed, so a 2.0x stop multiplier risks 4x the money of a 0.5x one
   # per trade: net P&L is NOT comparable down that column. avg_r is — and for
