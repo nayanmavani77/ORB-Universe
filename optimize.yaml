@@ -69,7 +69,7 @@ orb:
   risk_reward:            [1, 2, 3]
   # breakeven:              ["off", 1.0, 1.5]     # trigger in R, or "off"
   max_trades_per_session: [1, 2, 0]          # 1=R  2=RR  3=RRR  0=unlimited
-  session:                [NEW_YORK]
+  session:                [Asia, London, NEW_YORK]
   orb_minutes:            [15, 30, 60]
   signal_timeframe:       [M1, M5, M15]
   sl_mode:                [mid_range, full_range]  # stop distance is a multiple of the range
@@ -81,6 +81,35 @@ orb:
   # spread is not a setting, it is an artefact.
   # spread_points:          [0, 1, 2]
   # slippage_points:        [0, 1]
+
+
+  # ---- everything else this engine offers ---------------------------------
+  # `python tools/optimizer/optimize.py --engine orb --list` prints this same
+  # list with each setting's CURRENT value. Nothing below is varied unless you
+  # uncomment it; anything not listed keeps what orb's config.yaml says.
+  #
+  # The session CLOCK. Varying these asks "is the window in the right place?",
+  # which is a different question from "are the trade rules right?" — and a
+  # bigger one, because it changes which bars the range is even built from.
+  # Free-form times, so give your own values.
+  # range_start:            ["19:00", "..."]
+  # range_end:              ["19:30", "..."]
+  # stop_time:              ["02:55", "..."]
+  #
+  # Trade rules not already above.
+  # require_range_reentry:  [true, false]   # must price close back inside the
+  #                                         # range before the next signal arms
+  # close_at_stop_time:     [true, false]   # false lets a trade run past the
+  #                                         # session's stop time
+  #
+  # COSTS. Worth a run of their own: a setting that only wins at zero spread
+  # is not a setting, it is an artefact.
+  # commission_per_lot_per_side: [0, 2, 4]
+  #
+  # NOT worth varying, and here so you can see they were considered:
+  #   lots      changes position SIZE, not the edge. R per trade is unchanged
+  #             by it and net P&L stops being comparable down the column, so
+  #             the ranking would measure your bet size. Set it in config.yaml.
 
   # ---- how the results are reported ---------------------------------------
   # Not settings to vary. Any command-line flag overrides these.
@@ -156,20 +185,20 @@ orb_reverse:
   #    (orb/engines/orb_reverse/strategy.py). Listing sl_mode here would
   #    double every count below and change nothing — a dead axis is worse than
   #    a missing one, because the report shows it winning half its column.
-  opt.sl_range_mult:      [0.5, 0.75, 1.0, 1.5]   # also 0.25 and 2.0
+  opt.sl_range_mult:      [0.5, 0.75, 1.0, 2.0]   # also 0.25 and 2.0
 
   # 2. THE CONTROL ARM. Keep BOTH directions. `reverse` fades the breakout;
   #    `forward` is the same machinery trading WITH it, on the same stop. A
   #    profitable fade with no forward arm beside it cannot be told apart from
   #    a stop distance that simply suits this market — which is exactly what
   #    the PDH research turned out to be. It doubles the run; it is worth it.
-  opt.direction:          [reverse, forward]
+  opt.direction:          [reverse]
 
-  risk_reward:            [1, 2, 3]
+  risk_reward:            [1, 2]
   max_trades_per_session: [1, 2, 0]             # 1=R  2=RR  3=RRR  0=unlimited
-  session:                [NEW_YORK]            # ASIA, LONDON, NEW_YORK
+  session:                [London]            # ASIA, LONDON, NEW_YORK
   orb_minutes:            [15, 30, 60]
-  signal_timeframe:       [M5, M15]             # also M1, M30, H1
+  signal_timeframe:       [M1, M5, M15]             # also M1, M30, H1
   instrument:             [gc]                  # each gets the WHOLE grid
 
   #   4 x 2 x 3 x 3 x 1 x 3 x 2 x 1  =  432 combinations. --dry-run prints it.
@@ -191,11 +220,151 @@ orb_reverse:
   #                                             # spread is not a setting, it is
   #                                             # an artefact
 
+
+  # ---- everything else this engine offers ---------------------------------
+  # `python tools/optimizer/optimize.py --engine orb_reverse --list` prints this same
+  # list with each setting's CURRENT value. Nothing below is varied unless you
+  # uncomment it; anything not listed keeps what orb_reverse's config.yaml says.
+  #
+  # The session CLOCK. Varying these asks "is the window in the right place?",
+  # which is a different question from "are the trade rules right?" — and a
+  # bigger one, because it changes which bars the range is even built from.
+  # Free-form times, so give your own values.
+  # range_start:            ["03:00", "..."]
+  # range_end:              ["03:15", "..."]
+  # stop_time:              ["09:30", "..."]
+  #
+  # Trade rules not already above.
+  # require_range_reentry:  [true, false]
+  # close_at_stop_time:     [true, false]
+  #
+  # COSTS. Worth a run of their own: a setting that only wins at zero spread
+  # is not a setting, it is an artefact.
+  # commission_per_lot_per_side: [0, 2, 4]
+  #
+  # NOT worth varying, and here so you can see they were considered:
+  #   lots      changes position SIZE, not the edge. R per trade is unchanged
+  #             by it and net P&L stops being comparable down the column, so
+  #             the ranking would measure your bet size. Set it in config.yaml.
+  #   sl_mode   THIS ENGINE IGNORES IT. The stop is `sl_range_mult x range`
+  #             (orb/engines/orb_reverse/strategy.py). Listing it would double
+  #             every count and change nothing, and the per-setting panel would
+  #             show it "winning" half its column — a dead axis pretending to
+  #             be a finding.
+  #   opt.order_tag  a label written on the order. It cannot change a result.
+
   # ---- how the results are reported ---------------------------------------
   out_dir:    backtest/orb_reverse/optimize/            # null -> backtest/orb_reverse/optimize/
   # Lots are fixed, so a 2.0x stop multiplier risks 4x the money of a 0.5x one
   # per trade: net P&L is NOT comparable down that column. avg_r is — and for
   # the same reason it is what a walk-forward over this grid should select on.
+  sort:       avg_r
+  top:        25
+  min_trades: 0
+  save_trades: false
+
+  fit:        3m
+  step:       2w
+  select:     avg_r
+
+# ===========================================================================
+#  pdh  —  yesterday's high and low as the level; the range window is a
+#          formality, so `orb_minutes` and the clock mean something different
+#          here than they do above
+# ===========================================================================
+#  This engine lives OUTSIDE orb/, in pdh_engine/. Only the tools that import
+#  it can see this section:
+#
+#      python tools/optimizer/walk_optimize_all.py --engine pdh -i gc
+#      python tools/backtest_all.py --engine pdh -i gc
+#
+#  `python tools/optimizer/optimize.py --engine pdh` will NOT find it — that
+#  tool only knows the engines under orb/engines/. That is the isolation, not
+#  a gap.
+pdh:
+
+  # ---- the settings that are this engine's own ----------------------------
+  opt.level_window:       [cme, rth]      # which "yesterday" the high and low
+                                          # come from: the CME day (18:00 roll)
+                                          # or the RTH session
+  opt.direction:          [forward, reverse]   # forward = trade the break of
+                                          # the level; reverse = fade it. KEEP
+                                          # BOTH: the fade was refuted twice
+                                          # against its forward control, and a
+                                          # result with no control arm cannot
+                                          # be told apart from a stop distance
+                                          # that suits the market.
+  opt.stop_mode:          [r10, r25, r50]
+                                          # where the stop sits, as a FRACTION
+                                          # of yesterday's range: r25 = a
+                                          # quarter of it, r50 = halfway.
+                                          #
+                                          # The ENGINE parses any rNN (r20,
+                                          # r7p5); the GRID only accepts the
+                                          # six the catalogue lists — far_side,
+                                          # mid, r25, r50, r10, sig_bar. Ask
+                                          # for r100 here and the run stops
+                                          # with "must be one of ...".
+                                          #
+                                          # FRACTIONS ONLY, because this list
+                                          # is crossed with opt.direction and
+                                          # the named modes are direction-bound:
+                                          #   far_side, mid  forward only
+                                          #   sig_bar        reverse only
+                                          # The engine REFUSES the wrong pair
+                                          # (pdh_engine/settings.py validate),
+                                          # and it refuses while the grid is
+                                          # being built — so one bad pair ends
+                                          # the whole run before a single
+                                          # backtest has been executed.
+                                          # far_side is r100 and mid is r50, so
+                                          # nothing is lost by naming them this
+                                          # way. To use a named mode, pin the
+                                          # direction that allows it:
+                                          #   opt.direction:  [forward]
+                                          #   opt.stop_mode:  [far_side, mid]
+
+  # ---- the ordinary settings ----------------------------------------------
+  risk_reward:            [2, 3, 4]
+  max_trades_per_session: [1, 2]
+  signal_timeframe:       [M5, M15]
+  instrument:             [gc]
+  # session:                [ASIA, LONDON, NEW_YORK]
+  # orb_minutes:            [15, 30, 60]  # this engine does not build a range
+  #                                       # from it; the level is yesterday's
+  # sl_mode:                [mid_range, full_range]   # superseded by
+  #                                       # opt.stop_mode above
+  # breakeven:              ["off", 1.0, 1.5]
+  # pullback_entry:         [false, true]
+  # require_range_reentry:  [true, false]
+  # close_at_stop_time:     [true, false]  # false lets a trade run into the
+  #                                        # next day until TP or SL
+  # news:                   ["on", "off"]  # 53 dates were blocked in 2026,
+  #                                        # about 40% of the trades
+  #
+  # The session CLOCK. `range_start`/`range_end` are one minute apart on
+  # purpose — the core forbids them being equal, and this engine does not use
+  # the window for anything else.
+  # range_start:            ["18:00", "..."]
+  # range_end:              ["18:01", "..."]
+  # stop_time:              ["16:55", "..."]   # NOT 17:00: that is the exact
+  #                                            # moment COMEX halts, so no tick
+  #                                            # arrives to trigger the close
+  #
+  # COSTS.
+  # spread_points:          [0, 1, 2]      # measured break-even spread was
+  # slippage_points:        [0, 1]         # 1.77 points — check yours
+  # commission_per_lot_per_side: [0, 2, 4]
+  #
+  # NOT worth varying:
+  #   lots           changes bet SIZE, not the edge.
+  #   opt.order_tag  a label on the order; it cannot change a result.
+
+  # ---- how the results are reported ---------------------------------------
+  out_dir:    backtest/pdh/optimize/
+  # avg_r, not net_profit: opt.stop_mode changes the stop DISTANCE and lots are
+  # fixed, so far_side risks several times what r25 does per trade. Money is
+  # not comparable down that column.
   sort:       avg_r
   top:        25
   min_trades: 0

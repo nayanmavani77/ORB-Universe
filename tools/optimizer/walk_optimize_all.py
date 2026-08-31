@@ -73,6 +73,7 @@ from orb import walkforward as wf                            # noqa: E402
 from orb import wfreport                                     # noqa: E402
 from orb.backtest import run_backtest                        # noqa: E402
 from orb.logger import RbeaLogger                            # noqa: E402
+from orb.registry import names as registered                # noqa: E402
 from orb.runconfig import RunConfig, available               # noqa: E402
 from pdh_engine import NAME as PDH_NAME                      # noqa: E402
 from pdh_engine.runner import CONFIG_PATH as PDH_CONFIG      # noqa: E402
@@ -139,6 +140,11 @@ def config_for(engine: str) -> str:
     changing it would mean editing `orb/`.
     """
     return PDH_CONFIG if engine == PDH_NAME else ""
+
+
+def _config_exists(engine: str) -> bool:
+    path = config_for(engine)
+    return bool(path) and os.path.exists(path)
 
 
 def cell_name(engine: str, instrument: str) -> str:
@@ -343,10 +349,17 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
 
     engines = [e.strip() for e in str(a.engine).split(",") if e.strip()]
-    unknown = [e for e in engines if e not in available()]
+    # Checked against the REGISTRY, not `runconfig.available()`. That helper
+    # asks "is there a config at orb/engines/<name>/config.yaml", which is
+    # false for every engine living outside orb/ — it rejected `pdh` even
+    # though this tool imports it and knows where its config is. An engine is
+    # usable here if it is registered AND its config can be found.
+    usable = [e for e in registered()
+              if e in available() or _config_exists(e)]
+    unknown = [e for e in engines if e not in usable]
     if unknown:
         print(f"Unknown engine(s) {', '.join(unknown)}. Available: "
-              f"{', '.join(available())}", file=sys.stderr)
+              f"{', '.join(usable)}", file=sys.stderr)
         return 2
     instruments = [i.strip() for i in str(a.instruments or "").split(",")
                    if i.strip()] or [""]
