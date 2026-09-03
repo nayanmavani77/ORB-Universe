@@ -220,7 +220,7 @@ sessions:
         max_trades_per_session: 1
       nq:
         enabled: true            # ON once data/nq_1m.parquet exists
-        lots: 11               # ~$1,510 risk, to match gold
+        lots: 1.00               # ~$1,510 risk, to match gold
         magic: 20260805
         risk_reward: 1.5
         sl_mode:  mid_range
@@ -279,13 +279,13 @@ sessions:
         magic: 20260822
       nq:
         enabled: true
-        lots: 11
+        lots: 1.00
         magic: 20260823
         risk_reward: 2.5
         sl_mode: mid_range
         signal_timeframe: "M15"
         max_trades_per_session: 0
-        news_mode: "off"            # skip news days in this session
+        news_mode: "on"            # skip news days in this session
 
 
 # ===========================================================================
@@ -689,7 +689,7 @@ mt5:
 # ===========================================================================
 period:
   start: "2026-01-01"
-  end:   "2026-08-13"
+  end:   "2026-09-02"
 
   # null -> the DATA block's dbn_paths above
   data: null
